@@ -39,6 +39,7 @@ from bot.rendering.models import (
     Theme,
     TimelineElement,
 )
+from bot.rendering.waifu import draw_desktop_waifu
 from bot.rendering.xp_chrome import (
     draw_bliss_desktop,
     draw_xp_badge,
@@ -559,6 +560,9 @@ class DesktopScene:
     has_code_block: bool
     icon_kind: str
     taskbar_h: int
+    show_waifu: bool
+    waifu_anchor_x: int
+    waifu_height: int
     base_desktop_img: Image.Image
 
 
@@ -613,11 +617,22 @@ class CardRenderer:
         self.scrollbar_w = 17 if is_hd else 16
         self.gallery_stage_max_h = 268 if is_hd else 212
 
-        # Leave authentic left desktop icon column on normal 4:3 screens
+        # Leave authentic left desktop icon column + right anime waifu assistant lane on 4:3 screens
         self.show_desktop_icons = self.screen_w >= 520
-        self.desktop_icon_cx = 40 if is_hd else 36
-        self.desktop_pad_left = (82 if is_hd else 74) if self.show_desktop_icons else max(6, int(self.screen_w * 0.02))
-        self.desktop_pad_right = (16 if is_hd else 14) if self.show_desktop_icons else max(6, int(self.screen_w * 0.02))
+        self.waifu_enabled = bool(getattr(theme, "waifu_enabled", True))
+        self.show_waifu = self.waifu_enabled and self.screen_w >= 680 and self.screen_h >= 400
+        self.desktop_icon_cx = 37 if is_hd else 34
+        self.desktop_pad_left = (74 if is_hd else 70) if self.show_desktop_icons else max(6, int(self.screen_w * 0.02))
+        if self.show_waifu:
+            self.waifu_lane_w = 144 if is_hd else 124
+            self.desktop_pad_right = self.waifu_lane_w
+            self.waifu_anchor_x = self.screen_w - (self.waifu_lane_w // 2)
+            self.waifu_height = min(224, max(160, int(round(self.screen_h * 0.35))))
+        else:
+            self.waifu_lane_w = 0
+            self.desktop_pad_right = (16 if is_hd else 14) if self.show_desktop_icons else max(6, int(self.screen_w * 0.02))
+            self.waifu_anchor_x = self.screen_w - 64
+            self.waifu_height = 180
         self.desktop_pad_top = (14 if is_hd else 12) if self.screen_h >= 360 else 6
         self.desktop_pad_bot = (12 if is_hd else 10) if self.screen_h >= 360 else 6
 
@@ -766,6 +781,9 @@ class CardRenderer:
             has_code_block=self._detect_has_code_block(),
             icon_kind=icon_kind,
             taskbar_h=self.taskbar_h,
+            show_waifu=self.show_waifu,
+            waifu_anchor_x=self.waifu_anchor_x,
+            waifu_height=self.waifu_height,
             base_desktop_img=base_img,
         )
 
@@ -804,6 +822,10 @@ class CardRenderer:
         cursor_kind: str = "arrow",
         net_rx: bool = True,
         net_tx: bool = True,
+        waifu_pose: str = "idle",
+        waifu_bob_y: int = 0,
+        waifu_lean_x: int = 0,
+        waifu_speech: str | None = None,
     ) -> tuple[Image.Image, tuple[int, int, int, int] | None]:
         """Compose a single 4:3 Windows XP desktop screen frame (before CRT bezel)."""
         screen_img = scene.base_desktop_img.copy()
@@ -831,6 +853,21 @@ class CardRenderer:
                 pressed=scrollbar_pressed,
                 bar_w=self.scrollbar_w,
             )
+
+        # Draw Windows XP anime desktop waifu standing flush on top of the taskbar!
+        if scene.show_waifu:
+            draw_desktop_waifu(
+                screen_img,
+                pose=waifu_pose,
+                anchor_x=scene.waifu_anchor_x,
+                bottom_y=scene.screen_h - scene.taskbar_h,
+                target_h=scene.waifu_height,
+                bob_y=waifu_bob_y,
+                lean_x=waifu_lean_x,
+                speech=waifu_speech,
+                font_speech=self.font_small_bold,
+            )
+            draw = ImageDraw.Draw(screen_img)
 
         draw_xp_taskbar(
             screen_img,
@@ -861,12 +898,16 @@ class CardRenderer:
             scene.win_x + int(scene.win_w * 0.78),
             scene.win_y + min(scene.win_h - 32, max(64, int(scene.win_h * 0.34))),
         )
+        default_pose = "work" if scene.icon_kind == "error" else "point"
+        default_speech = "Hups! Virhe..." if scene.icon_kind == "error" else "Ole hyvä! ~"
         screen_img, _ = self.compose_desktop_frame(
             scene,
             body_canvas,
             scroll_y=0,
             cursor_pos=rest_cursor,
             cursor_kind="arrow",
+            waifu_pose=default_pose,
+            waifu_speech=default_speech,
         )
 
         final_img = composite_into_crt(screen_img, scene.geo) if scene.crt_enabled else screen_img

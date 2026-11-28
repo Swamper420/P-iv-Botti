@@ -45,6 +45,7 @@ from bot.rendering import (
 from bot.rendering.crt_monitor import DEFAULT_SVG_ASSET_PATH
 from bot.rendering.engine import _ensure_readable_on_light
 from bot.rendering.icons import draw_icon, sanitize_for_pil, weather_icon_name
+from bot.rendering.waifu import VALID_WAIFU_POSES, WAIFU_ASSETS_DIR
 
 
 class RenderingTests(unittest.TestCase):
@@ -500,6 +501,22 @@ class RenderingTests(unittest.TestCase):
 
         with self.assertRaises(RuntimeError):
             render_card_video(card, ffmpeg_path="/nonexistent/ffmpeg-missing")
+
+    def test_desktop_waifu_sprites_and_toggle(self) -> None:
+        """All 4 Windows XP anime desktop waifu RGBA sprites exist and render cleanly with toggle."""
+        for pose in VALID_WAIFU_POSES:
+            sprite_path = WAIFU_ASSETS_DIR / f"{pose}.png"
+            self.assertTrue(sprite_path.is_file(), f"Missing waifu sprite: {sprite_path}")
+            with Image.open(sprite_path) as sp:
+                self.assertEqual(sp.mode, "RGBA")
+                self.assertGreater(sp.height, 100)
+
+        card = Card(title="Waifu Testi", subtitle="Työpöytä").add_text("Hei!")
+        with_waifu = self._assert_valid_png(render_card(card, theme=Theme(waifu_enabled=True)))
+        without_waifu = self._assert_valid_png(render_card(card, theme=Theme(waifu_enabled=False)))
+        self.assertEqual(with_waifu.size, without_waifu.size)
+        # Disabling waifu visibly changes the right desktop region
+        self.assertNotEqual(with_waifu.tobytes(), without_waifu.tobytes())
 
     def test_sanitize_for_pil_and_icons(self) -> None:
         self.assertEqual(sanitize_for_pil("⚠️ Sää 🌡️ Lämpö -4.2°C • Tampere"), "Sää Lämpö -4.2°C • Tampere")

@@ -15,6 +15,7 @@ from bot.rendering.crt_monitor import (
     compute_crt_geometry,
 )
 from bot.rendering.engine import DesktopScene, render_card, render_table_card, render_text_card
+from bot.rendering.waifu import VALID_WAIFU_POSES, draw_desktop_waifu, draw_waifu_speech_balloon
 from bot.rendering.models import (
     DARK_THEME,
     XP_THEME,
@@ -73,11 +74,14 @@ __all__ = [
     "Theme",
     "TimelineElement",
     "TimelineItem",
+    "VALID_WAIFU_POSES",
     "XP_THEME",
     "build_crt_glass_overlay_svg",
     "build_crt_monitor_svg",
     "compute_crt_4_3_geometry",
     "compute_crt_geometry",
+    "draw_desktop_waifu",
+    "draw_waifu_speech_balloon",
     "render_card",
     "render_card_gif",
     "render_card_mp4",
