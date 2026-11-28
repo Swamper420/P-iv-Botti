@@ -18,9 +18,12 @@ _POSE_ANCHOR_X: dict[str, float] = {
     "point": 0.62,
     "work": 0.64,
     "happy": 0.55,
+    "shy": 0.52,
+    "walk": 0.50,
+    "ara": 0.53,
 }
 
-VALID_WAIFU_POSES: tuple[str, ...] = ("idle", "point", "work", "happy")
+VALID_WAIFU_POSES: tuple[str, ...] = ("idle", "point", "work", "happy", "shy", "walk", "ara")
 
 
 @functools.lru_cache(maxsize=32)

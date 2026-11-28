@@ -171,18 +171,18 @@ def _interp_curve(knots: Sequence[tuple[float, float]], n: int) -> np.ndarray:
 
 
 def _rosenberg_glottal(phase: np.ndarray) -> np.ndarray:
-    """Warm, sweet high-pitched female anime glottal excitation pulse."""
+    """Warm, breathy, velvety female anime glottal excitation pulse."""
     p = np.mod(phase / (2.0 * math.pi), 1.0)
-    t_open = 0.56
-    t_close = 0.76
+    t_open = 0.62
+    t_close = 0.86
     g = np.zeros_like(p)
     m1 = p < t_open
     m2 = (p >= t_open) & (p < t_close)
     g[m1] = 0.5 * (1.0 - np.cos(math.pi * p[m1] / t_open))
     g[m2] = np.cos(0.5 * math.pi * (p[m2] - t_open) / (t_close - t_open))
     dg = np.diff(g, prepend=g[0])
-    # Blend warm fundamental with glottal harmonics for soft, cute anime timbre
-    return dg * 5.2 + 0.45 * np.sin(phase)
+    # Richer fundamental & softer glottal closure for an intimate, silky timbre
+    return dg * 4.0 + 0.68 * np.sin(phase)
 
 
 def _synth_vocal_utterance(
@@ -267,10 +267,10 @@ def _synth_vocal_utterance(
         H_nasal = _res(freqs, 290.0, 82.0) * (0.35 + 0.65 * _res(freqs, 2250.0, 280.0))
         H = (1.0 - nasal) * H + nasal * H_nasal * 3.0
 
-    # Smooth vocal spectral tilt so high-pitched anime voice sounds warm & sweet
-    tilt = 1.0 / np.sqrt(1.0 + (freqs / 2100.0) ** 2)
-    lp = 1.0 / np.sqrt(1.0 + (freqs / 5200.0) ** 6)
-    hp = 1.0 / np.sqrt(1.0 + (180.0 / np.maximum(freqs, 1.0)) ** 4)
+    # Smooth, warm vocal spectral tilt so intimate breathy vocals sound silky & sensual
+    tilt = 1.0 / np.sqrt(1.0 + (freqs / 1720.0) ** 2)
+    lp = 1.0 / np.sqrt(1.0 + (freqs / 4600.0) ** 6)
+    hp = 1.0 / np.sqrt(1.0 + (155.0 / np.maximum(freqs, 1.0)) ** 4)
     hp[:, 0] = 0.0
     H = H * tilt * lp * hp
     H = H / (np.sqrt(np.mean(H ** 2, axis=1, keepdims=True)) + 1e-6)
@@ -294,184 +294,231 @@ def _synth_vocal_utterance(
 
 
 def _synth_waifu_voice(kind: str, sr: int = SAMPLE_RATE) -> np.ndarray:
-    """Synthesize expressive, unmistakable anime desktop waifu UwU / OwO / Nyaa vocals."""
+    """Synthesize warm, breathy, sensual anime desktop waifu vocals."""
     if kind == "waifu_uwu":
-        # Iconic bouncy singsong "UwU~!" (/u/ -> labial /w/ dip -> joyful high /u:/)
+        # Silky, breathy, intimate "UwU~" with warm low-mid purr and trailing sigh
         return _synth_vocal_utterance(
-            0.46,
-            f0_knots=[(0.0, 420), (0.26, 390), (0.44, 330), (0.64, 495), (0.86, 565), (1.0, 535)],
-            f1_knots=[(0.0, 385), (0.28, 360), (0.44, 230), (0.58, 395), (1.0, 375)],
-            f2_knots=[(0.0, 1020), (0.28, 920), (0.44, 580), (0.58, 1080), (1.0, 990)],
-            f3_knots=[(0.0, 2780), (0.44, 2480), (1.0, 2860)],
+            0.54,
+            f0_knots=[(0.0, 295), (0.26, 275), (0.44, 245), (0.64, 330), (0.86, 355), (1.0, 315)],
+            f1_knots=[(0.0, 355), (0.28, 335), (0.44, 225), (0.58, 365), (1.0, 345)],
+            f2_knots=[(0.0, 960), (0.28, 880), (0.44, 570), (0.58, 1010), (1.0, 920)],
+            f3_knots=[(0.0, 2650), (0.44, 2400), (1.0, 2720)],
             amp_knots=[
-                (0.0, 0.08),
-                (0.08, 0.94),
-                (0.30, 0.86),
-                (0.44, 0.30),
-                (0.60, 1.0),
-                (0.86, 0.92),
+                (0.0, 0.06),
+                (0.10, 0.92),
+                (0.32, 0.84),
+                (0.45, 0.34),
+                (0.62, 1.0),
+                (0.86, 0.88),
                 (1.0, 0.0),
             ],
-            breath_knots=[(0.0, 0.24), (0.12, 0.10), (0.44, 0.07), (0.86, 0.14), (1.0, 0.26)],
-            vibrato_hz=6.0,
-            vibrato_cents=18.0,
+            breath_knots=[(0.0, 0.34), (0.14, 0.19), (0.45, 0.14), (0.84, 0.24), (1.0, 0.42)],
+            vibrato_hz=5.0,
+            vibrato_cents=20.0,
             seed=101,
             sr=sr,
         )
 
     if kind == "waifu_owo":
-        # Curious playful rising "OwO?!" (/o/ -> /w/ -> bright questioning /o/)
+        # Alluring, teasing rising "OwO~?"
         return _synth_vocal_utterance(
-            0.44,
-            f0_knots=[(0.0, 395), (0.25, 370), (0.43, 325), (0.65, 470), (0.88, 595), (1.0, 620)],
-            f1_knots=[(0.0, 565), (0.26, 540), (0.43, 240), (0.60, 585), (1.0, 555)],
-            f2_knots=[(0.0, 1090), (0.26, 1020), (0.43, 595), (0.60, 1110), (1.0, 1050)],
-            f3_knots=[(0.0, 2860), (0.43, 2540), (1.0, 2920)],
+            0.50,
+            f0_knots=[(0.0, 275), (0.25, 260), (0.43, 240), (0.65, 325), (0.88, 375), (1.0, 385)],
+            f1_knots=[(0.0, 520), (0.26, 500), (0.43, 235), (0.60, 540), (1.0, 515)],
+            f2_knots=[(0.0, 1020), (0.26, 970), (0.43, 580), (0.60, 1040), (1.0, 990)],
+            f3_knots=[(0.0, 2720), (0.43, 2460), (1.0, 2780)],
             amp_knots=[
-                (0.0, 0.08),
-                (0.08, 0.92),
-                (0.30, 0.84),
-                (0.43, 0.30),
-                (0.60, 1.0),
-                (0.88, 0.90),
+                (0.0, 0.06),
+                (0.10, 0.90),
+                (0.30, 0.82),
+                (0.44, 0.32),
+                (0.62, 1.0),
+                (0.88, 0.88),
                 (1.0, 0.0),
             ],
-            breath_knots=[(0.0, 0.20), (0.12, 0.10), (0.88, 0.15), (1.0, 0.24)],
+            breath_knots=[(0.0, 0.30), (0.14, 0.18), (0.86, 0.24), (1.0, 0.38)],
+            vibrato_hz=5.2,
+            vibrato_cents=18.0,
             seed=102,
             sr=sr,
         )
 
     if kind == "waifu_nyaa":
-        # Classic catgirl "Nyaa~!" (nasal /n/ -> fast palatal /j/ -> bright open /a:/)
+        # Sultry, purring, drawn-out "Nyaa~" (warm nasal /n/ -> smooth /j/ -> breathy /a:/)
         return _synth_vocal_utterance(
-            0.48,
-            f0_knots=[(0.0, 410), (0.18, 455), (0.36, 555), (0.62, 575), (0.86, 505), (1.0, 475)],
-            f1_knots=[(0.0, 290), (0.17, 320), (0.35, 945), (0.85, 965), (1.0, 890)],
-            f2_knots=[(0.0, 2120), (0.19, 2920), (0.37, 1630), (0.85, 1590), (1.0, 1520)],
-            f3_knots=[(0.0, 2920), (0.19, 3580), (0.38, 3180), (1.0, 3120)],
+            0.56,
+            f0_knots=[(0.0, 275), (0.18, 305), (0.38, 355), (0.64, 345), (0.86, 295), (1.0, 268)],
+            f1_knots=[(0.0, 285), (0.18, 315), (0.36, 860), (0.85, 880), (1.0, 820)],
+            f2_knots=[(0.0, 1980), (0.20, 2650), (0.38, 1520), (0.85, 1480), (1.0, 1420)],
+            f3_knots=[(0.0, 2780), (0.20, 3280), (0.40, 2980), (1.0, 2920)],
             amp_knots=[
                 (0.0, 0.0),
-                (0.06, 0.56),
-                (0.18, 0.76),
-                (0.33, 1.0),
-                (0.82, 0.90),
+                (0.08, 0.58),
+                (0.20, 0.78),
+                (0.35, 1.0),
+                (0.82, 0.86),
                 (1.0, 0.0),
             ],
-            nasal_knots=[(0.0, 0.95), (0.16, 0.85), (0.25, 0.0), (1.0, 0.0)],
-            breath_knots=[(0.0, 0.06), (0.26, 0.11), (0.85, 0.18), (1.0, 0.28)],
-            vibrato_hz=6.2,
-            vibrato_cents=18.0,
+            nasal_knots=[(0.0, 0.95), (0.18, 0.82), (0.28, 0.0), (1.0, 0.0)],
+            breath_knots=[(0.0, 0.14), (0.28, 0.20), (0.82, 0.28), (1.0, 0.42)],
+            vibrato_hz=5.0,
+            vibrato_cents=22.0,
             seed=103,
             sr=sr,
         )
 
     if kind == "waifu_hai":
-        # Energetic cute "Hai~!" (clear breathy /h/ -> /a/ -> bright /i/)
+        # Soft, intimate breathy "Hai~"
         return _synth_vocal_utterance(
-            0.35,
-            f0_knots=[(0.0, 430), (0.20, 445), (0.54, 515), (0.86, 565), (1.0, 530)],
-            f1_knots=[(0.0, 920), (0.40, 925), (0.66, 360), (1.0, 340)],
-            f2_knots=[(0.0, 1640), (0.40, 1680), (0.66, 2860), (1.0, 2940)],
-            f3_knots=[(0.0, 3180), (0.66, 3580), (1.0, 3620)],
+            0.42,
+            f0_knots=[(0.0, 290), (0.22, 305), (0.56, 345), (0.86, 365), (1.0, 335)],
+            f1_knots=[(0.0, 840), (0.42, 850), (0.68, 350), (1.0, 335)],
+            f2_knots=[(0.0, 1540), (0.42, 1580), (0.68, 2580), (1.0, 2640)],
+            f3_knots=[(0.0, 2980), (0.68, 3280), (1.0, 3320)],
             amp_knots=[
                 (0.0, 0.0),
-                (0.06, 0.62),
-                (0.20, 0.98),
-                (0.55, 1.0),
-                (0.85, 0.84),
+                (0.08, 0.62),
+                (0.22, 0.96),
+                (0.56, 1.0),
+                (0.86, 0.82),
                 (1.0, 0.0),
             ],
-            breath_knots=[(0.0, 0.98), (0.16, 0.90), (0.23, 0.11), (0.86, 0.14), (1.0, 0.24)],
+            breath_knots=[(0.0, 0.96), (0.18, 0.78), (0.26, 0.20), (0.85, 0.24), (1.0, 0.38)],
+            vibrato_hz=4.8,
+            vibrato_cents=16.0,
             seed=104,
             sr=sr,
         )
 
     if kind == "waifu_kyaa":
-        # Excited anime celebratory "Kyaa~!" (crisp /k/ burst -> /j/ glide -> bright /a:/)
+        # Warm, delighted "Kyaa~" (softened attack, velvety vowel)
         return _synth_vocal_utterance(
-            0.46,
-            f0_knots=[(0.0, 470), (0.15, 510), (0.35, 625), (0.64, 585), (0.86, 520), (1.0, 490)],
-            f1_knots=[(0.0, 320), (0.14, 340), (0.31, 965), (1.0, 925)],
-            f2_knots=[(0.0, 2650), (0.14, 2960), (0.33, 1650), (1.0, 1590)],
-            f3_knots=[(0.0, 3450), (0.33, 3220), (1.0, 3160)],
+            0.50,
+            f0_knots=[(0.0, 320), (0.16, 345), (0.36, 405), (0.66, 375), (0.86, 330), (1.0, 305)],
+            f1_knots=[(0.0, 310), (0.15, 335), (0.33, 890), (1.0, 850)],
+            f2_knots=[(0.0, 2450), (0.15, 2680), (0.35, 1540), (1.0, 1490)],
+            f3_knots=[(0.0, 3180), (0.35, 2980), (1.0, 2920)],
             amp_knots=[
                 (0.0, 0.0),
-                (0.04, 0.55),
-                (0.13, 0.88),
-                (0.27, 1.0),
-                (0.82, 0.88),
+                (0.05, 0.56),
+                (0.15, 0.88),
+                (0.30, 1.0),
+                (0.82, 0.86),
                 (1.0, 0.0),
             ],
-            breath_knots=[(0.0, 0.96), (0.10, 0.78), (0.17, 0.11), (0.85, 0.17), (1.0, 0.26)],
+            breath_knots=[(0.0, 0.90), (0.12, 0.68), (0.20, 0.18), (0.84, 0.26), (1.0, 0.38)],
             burst_ms=9.0,
-            burst_hz=2650.0,
-            vibrato_hz=6.4,
-            vibrato_cents=18.0,
+            burst_hz=2350.0,
+            vibrato_hz=5.2,
+            vibrato_cents=20.0,
             seed=105,
             sr=sr,
         )
 
     if kind == "waifu_ehehe":
-        # Bubbly 3-syllable anime giggle "Ehehe~!" (/e/-/h/-/e/-/h/-/e/)
+        # Soft, breathy, teasing giggle "Fufufu~ / Ehehe~"
         return _synth_vocal_utterance(
-            0.52,
+            0.56,
             f0_knots=[
-                (0.0, 455),
-                (0.20, 505),
-                (0.34, 455),
-                (0.54, 535),
-                (0.68, 475),
-                (0.86, 565),
-                (1.0, 505),
+                (0.0, 295),
+                (0.20, 328),
+                (0.34, 295),
+                (0.54, 345),
+                (0.68, 308),
+                (0.86, 360),
+                (1.0, 320),
             ],
-            f1_knots=[(0.0, 585), (1.0, 610)],
-            f2_knots=[(0.0, 2340), (1.0, 2420)],
-            f3_knots=[(0.0, 3240), (1.0, 3280)],
+            f1_knots=[(0.0, 520), (1.0, 545)],
+            f2_knots=[(0.0, 2120), (1.0, 2180)],
+            f3_knots=[(0.0, 2980), (1.0, 3020)],
             amp_knots=[
                 (0.0, 0.0),
-                (0.06, 0.92),
-                (0.22, 0.82),
-                (0.31, 0.22),
-                (0.40, 0.96),
-                (0.56, 0.86),
-                (0.65, 0.22),
-                (0.74, 1.0),
-                (0.90, 0.82),
+                (0.07, 0.90),
+                (0.22, 0.80),
+                (0.31, 0.24),
+                (0.41, 0.95),
+                (0.56, 0.84),
+                (0.65, 0.24),
+                (0.75, 1.0),
+                (0.90, 0.80),
                 (1.0, 0.0),
             ],
             breath_knots=[
-                (0.0, 0.12),
-                (0.24, 0.12),
-                (0.31, 0.88),
-                (0.38, 0.12),
-                (0.58, 0.12),
-                (0.65, 0.88),
-                (0.73, 0.12),
-                (1.0, 0.24),
+                (0.0, 0.24),
+                (0.24, 0.20),
+                (0.31, 0.86),
+                (0.39, 0.20),
+                (0.58, 0.20),
+                (0.65, 0.86),
+                (0.74, 0.20),
+                (1.0, 0.36),
             ],
+            vibrato_hz=4.9,
+            vibrato_cents=16.0,
             seed=106,
             sr=sr,
         )
 
-    if kind == "waifu_error":
-        # Sad trembling puppy-dog pout "Uu-wu..." on errors!
+    if kind == "waifu_ara":
+        # Sultry, teasing two-syllable "Ara~ ara~"
         return _synth_vocal_utterance(
-            0.52,
-            f0_knots=[(0.0, 440), (0.24, 405), (0.45, 335), (0.64, 365), (0.88, 290), (1.0, 265)],
-            f1_knots=[(0.0, 385), (0.45, 240), (0.64, 375), (1.0, 345)],
-            f2_knots=[(0.0, 1000), (0.45, 590), (0.64, 960), (1.0, 860)],
-            f3_knots=[(0.0, 2760), (1.0, 2640)],
+            0.60,
+            f0_knots=[(0.0, 290), (0.22, 330), (0.42, 265), (0.55, 250), (0.76, 315), (1.0, 260)],
+            f1_knots=[(0.0, 820), (0.24, 760), (0.46, 520), (0.64, 830), (1.0, 790)],
+            f2_knots=[(0.0, 1480), (0.24, 1520), (0.46, 1420), (0.64, 1500), (1.0, 1440)],
+            f3_knots=[(0.0, 2860), (1.0, 2800)],
             amp_knots=[
-                (0.0, 0.0),
-                (0.08, 0.90),
-                (0.34, 0.82),
-                (0.45, 0.32),
-                (0.62, 0.95),
-                (0.86, 0.74),
+                (0.0, 0.05),
+                (0.10, 0.92),
+                (0.36, 0.72),
+                (0.48, 0.32),
+                (0.66, 0.98),
+                (0.88, 0.76),
                 (1.0, 0.0),
             ],
-            breath_knots=[(0.0, 0.20), (0.50, 0.14), (1.0, 0.30)],
-            vibrato_hz=7.0,
+            breath_knots=[(0.0, 0.32), (0.16, 0.22), (0.48, 0.28), (0.86, 0.26), (1.0, 0.44)],
+            vibrato_hz=4.8,
+            vibrato_cents=22.0,
+            seed=108,
+            sr=sr,
+        )
+
+    if kind == "waifu_mmm":
+        # Warm, purring, contented "Mmmm~" hum with soft breathy sigh
+        return _synth_vocal_utterance(
+            0.52,
+            f0_knots=[(0.0, 255), (0.30, 285), (0.65, 275), (1.0, 242)],
+            f1_knots=[(0.0, 275), (0.50, 290), (1.0, 270)],
+            f2_knots=[(0.0, 1180), (0.50, 1240), (1.0, 1140)],
+            f3_knots=[(0.0, 2560), (1.0, 2500)],
+            amp_knots=[(0.0, 0.04), (0.14, 0.94), (0.70, 0.88), (1.0, 0.0)],
+            nasal_knots=[(0.0, 0.92), (0.75, 0.88), (1.0, 0.75)],
+            breath_knots=[(0.0, 0.28), (0.20, 0.18), (0.82, 0.26), (1.0, 0.44)],
+            vibrato_hz=4.6,
+            vibrato_cents=20.0,
+            seed=109,
+            sr=sr,
+        )
+
+    if kind == "waifu_error":
+        # Soft, pouting, breathy "Uuu... ahh..." on errors
+        return _synth_vocal_utterance(
+            0.56,
+            f0_knots=[(0.0, 305), (0.24, 285), (0.45, 245), (0.64, 265), (0.88, 222), (1.0, 205)],
+            f1_knots=[(0.0, 370), (0.45, 235), (0.64, 360), (1.0, 330)],
+            f2_knots=[(0.0, 960), (0.45, 580), (0.64, 920), (1.0, 840)],
+            f3_knots=[(0.0, 2650), (1.0, 2540)],
+            amp_knots=[
+                (0.0, 0.0),
+                (0.10, 0.90),
+                (0.34, 0.82),
+                (0.45, 0.34),
+                (0.62, 0.94),
+                (0.86, 0.72),
+                (1.0, 0.0),
+            ],
+            breath_knots=[(0.0, 0.30), (0.50, 0.22), (1.0, 0.42)],
+            vibrato_hz=5.8,
             vibrato_cents=24.0,
             seed=107,
             sr=sr,
@@ -785,6 +832,8 @@ _WAIFU_EVENT_KINDS = frozenset(
         "waifu_hai",
         "waifu_kyaa",
         "waifu_ehehe",
+        "waifu_ara",
+        "waifu_mmm",
         "waifu_error",
     }
 )
@@ -919,7 +968,9 @@ def extract_sound_events(
         if kf.gallery_pressed and (prev is None or prev.gallery_pressed != kf.gallery_pressed):
             events.append(SoundEvent(time_s=t, kind="mouse_down", pan=pan_cur, gain=0.22))
             events.append(SoundEvent(time_s=t + 0.012, kind="xp_nav_click", pan=pan_cur, gain=0.20))
-            click_kind = ("waifu_hai", "waifu_nyaa", "waifu_uwu")[gallery_click_idx % 3]
+            click_kind = ("waifu_hai", "waifu_nyaa", "waifu_ara", "waifu_mmm", "waifu_uwu")[
+                gallery_click_idx % 5
+            ]
             gallery_click_idx += 1
             if _emit_waifu(t + 0.02, click_kind, gain=0.95, min_gap=0.38):
                 emitted_waifu = True
@@ -988,13 +1039,27 @@ def extract_sound_events(
                 if t + 0.56 < total_duration_s - 0.25:
                     _emit_waifu(t + 0.52, "waifu_uwu", gain=1.00, min_gap=0.40)
 
-        # --- Waifu presenting ("OwO?!" / "Nyaa~!" / "Hai~!") ---
+        # --- Waifu presenting ("Ara~!" / "Mmh~" / "OwO?!" / "Nyaa~!") ---
+        elif (
+            prev is not None
+            and kf.waifu_pose == "ara"
+            and prev.waifu_pose != "ara"
+        ):
+            if _emit_waifu(t + 0.04, "waifu_ara", gain=0.98, min_gap=0.50):
+                emitted_waifu = True
+        elif (
+            prev is not None
+            and kf.waifu_pose == "shy"
+            and prev.waifu_pose != "shy"
+        ):
+            if _emit_waifu(t + 0.04, "waifu_mmm", gain=0.96, min_gap=0.50):
+                emitted_waifu = True
         elif (
             prev is not None
             and kf.waifu_pose == "point"
             and prev.waifu_pose != "point"
         ):
-            p_kind = ("waifu_nyaa", "waifu_owo", "waifu_hai")[point_voice_idx % 3]
+            p_kind = ("waifu_ara", "waifu_nyaa", "waifu_owo", "waifu_mmm")[point_voice_idx % 4]
             point_voice_idx += 1
             if _emit_waifu(t + 0.04, p_kind, gain=0.96, min_gap=0.55):
                 emitted_waifu = True

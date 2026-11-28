@@ -246,7 +246,7 @@ def _add_waifu_walk(
             phase = t * step_cycles * math.pi
             bob = -int(round(abs(math.sin(phase)) * 5.0))
             tilt = math.sin(phase * 2.0) * 2.4
-            pose = "work" if (i % 2 == 1) else "idle"
+            pose = "walk" if (i % 2 == 1) else "idle"
         tick = tick_offset + i
         frames.append(
             _Keyframe(
@@ -384,10 +384,10 @@ def _add_program_launch_intro(
             _Keyframe(
                 duration_ms=340,
                 cursor_pos=cur_cursor,
-                waifu_pose="idle",
+                waifu_pose="ara",
                 waifu_x=cur_wx,
                 waifu_facing="left",
-                waifu_speech="Avataan päälle! UwU~",
+                waifu_speech="Ara~ Avataan päälle!",
                 show_active_window=False,
                 closing_window_visible=False,
             )
@@ -893,8 +893,8 @@ def _build_storyboard(
     else:
         idle_states = (
             (650, True, True, True, "point", -1, "Nyaa~ Ole hyvä!"),
-            (650, False, True, False, "point", 0, "Nyaa~ Ole hyvä!"),
-            (650, True, False, True, "happy", -2, "Valmis! UwU~"),
+            (650, False, True, False, "ara", 0, "Ara~ Katsohan~"),
+            (650, True, False, True, "shy", -2, "Mmh~ UwU..."),
             (650, False, False, False, "happy", 0, "Valmis! UwU~"),
         )
     for dur, rx, tx, cmd_on, w_pose, w_bob, w_speech in idle_states:
