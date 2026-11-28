@@ -23,6 +23,7 @@ from PIL import Image
 from bot.rendering.crt_monitor import CRTCompositor
 from bot.rendering.engine import CardRenderer, DesktopScene
 from bot.rendering.models import XP_THEME, Card, Theme
+from bot.rendering.sound import SAMPLE_RATE, build_xp_soundtrack_wav
 
 LOGGER = logging.getLogger(__name__)
 
@@ -680,7 +681,7 @@ def _render_rgb_keyframes(
     theme: Theme,
     *,
     smooth_video: bool = False,
-) -> tuple[DesktopScene, list[Image.Image], list[int]]:
+) -> tuple[DesktopScene, list[_Keyframe], list[Image.Image], list[int]]:
     """Render all storyboard keyframes as crisp 24-bit RGB images + durations (ms)."""
     renderer = CardRenderer(card, theme)
     scene = renderer.build_scene()
@@ -730,7 +731,7 @@ def _render_rgb_keyframes(
         rgb_frames.append(frame_rgb)
         durations.append(max(40, int(kf.duration_ms)))
 
-    return scene, rgb_frames, durations
+    return scene, keyframes, rgb_frames, durations
 
 
 def _ensure_even_rgb(frame: Image.Image) -> Image.Image:
@@ -756,23 +757,38 @@ def render_card_video(
     fps: int = 24,
     crf: int = 17,
     ffmpeg_path: str | None = None,
+    sound: bool | None = None,
 ) -> RenderedVideo:
     """Render a Card as a full 24-bit color H.264 MP4 video of a 4:3 Windows XP CRT desktop.
 
-    Produces a streaming-ready (`+faststart`, `yuv420p`) MP4 suitable for Telegram
-    `reply_video` with play/pause and timeline scrubbing.
+    Produces a streaming-ready (`+faststart`, `yuv420p`) MP4 with synchronized stereo
+    AAC Windows XP / CRT / mouse / waifu audio suitable for Telegram `reply_video`.
     """
     ffmpeg_bin = _resolve_ffmpeg(ffmpeg_path or getattr(theme, "ffmpeg_path", "ffmpeg"))
     if not ffmpeg_bin:
         raise RuntimeError("ffmpeg binary not found for MP4 video rendering")
 
     eff_fps = max(12, min(60, int(fps)))
-    _scene, rgb_frames, durations = _render_rgb_keyframes(card, theme, smooth_video=True)
+    scene, keyframes, rgb_frames, durations = _render_rgb_keyframes(
+        card, theme, smooth_video=True
+    )
     if not rgb_frames:
         raise RuntimeError("No frames generated for video")
 
     first = _ensure_even_rgb(rgb_frames[0])
     w, h = first.size
+
+    # Precompute exact per-keyframe output frame repeats so audio aligns to 0ms drift
+    repeats = [max(1, int(round(dur_ms * eff_fps / 1000.0))) for dur_ms in durations]
+    frame_starts_s: list[float] = []
+    cum_frames = 0
+    for rep in repeats:
+        frame_starts_s.append(cum_frames / eff_fps)
+        cum_frames += rep
+    total_out_frames = cum_frames
+    total_duration_s = total_out_frames / eff_fps
+
+    use_sound = bool(getattr(theme, "sound_enabled", True)) if sound is None else bool(sound)
 
     with tempfile.TemporaryDirectory(prefix="piv_xp_vid_") as tmpdir:
         out_path = str(Path(tmpdir) / "card.mp4")
@@ -791,25 +807,64 @@ def render_card_video(
             str(eff_fps),
             "-i",
             "pipe:0",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "fast",
-            "-crf",
-            str(crf),
-            "-pix_fmt",
-            "yuv420p",
-            "-profile:v",
-            "high",
-            "-level",
-            "4.0",
-            "-movflags",
-            "+faststart",
-            "-an",
-            "-f",
-            "mp4",
-            out_path,
         ]
+
+        if use_sound:
+            wav_path = Path(tmpdir) / "soundtrack.wav"
+            wav_bytes = build_xp_soundtrack_wav(
+                keyframes,
+                frame_starts_s,
+                total_duration_s,
+                crt_enabled=scene.crt_enabled,
+                is_error=(scene.icon_kind == "error"),
+                waifu_enabled=scene.show_waifu,
+                screen_w=scene.geo.screen_w,
+                sr=SAMPLE_RATE,
+            )
+            wav_path.write_bytes(wav_bytes)
+            cmd.extend(["-i", str(wav_path)])
+
+        cmd.extend(
+            [
+                "-c:v",
+                "libx264",
+                "-preset",
+                "fast",
+                "-crf",
+                str(crf),
+                "-pix_fmt",
+                "yuv420p",
+                "-profile:v",
+                "high",
+                "-level",
+                "4.0",
+                "-movflags",
+                "+faststart",
+            ]
+        )
+
+        if use_sound:
+            cmd.extend(
+                [
+                    "-map",
+                    "0:v:0",
+                    "-map",
+                    "1:a:0",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "128k",
+                    "-ar",
+                    str(SAMPLE_RATE),
+                    "-ac",
+                    "2",
+                    "-shortest",
+                ]
+            )
+        else:
+            cmd.append("-an")
+
+        cmd.extend(["-f", "mp4", out_path])
 
         with subprocess.Popen(
             cmd,
@@ -818,15 +873,12 @@ def render_card_video(
             stderr=subprocess.PIPE,
         ) as proc:
             assert proc.stdin is not None
-            total_out_frames = 0
             try:
-                for idx, (frame, dur_ms) in enumerate(zip(rgb_frames, durations)):
+                for idx, (frame, repeat) in enumerate(zip(rgb_frames, repeats)):
                     im = first if idx == 0 else _ensure_even_rgb(frame)
                     raw = im.convert("RGB").tobytes()
-                    repeat = max(1, int(round(dur_ms * eff_fps / 1000.0)))
                     for _ in range(repeat):
                         proc.stdin.write(raw)
-                    total_out_frames += repeat
             except BrokenPipeError:
                 pass
             finally:
@@ -860,16 +912,19 @@ def render_card_mp4(
     fps: int = 24,
     crf: int = 17,
     ffmpeg_path: str | None = None,
+    sound: bool | None = None,
 ) -> bytes:
     """Convenience wrapper returning raw H.264 MP4 bytes for a 4:3 Windows XP CRT card."""
     return render_card_video(
-        card, theme, fps=fps, crf=crf, ffmpeg_path=ffmpeg_path
+        card, theme, fps=fps, crf=crf, ffmpeg_path=ffmpeg_path, sound=sound
     ).data
 
 
 def render_card_gif(card: Card, theme: Theme = XP_THEME) -> bytes:
     """Render a Card as an animated 4:3 Windows XP Luna desktop inside a CRT monitor (GIF bytes)."""
-    scene, rgb_frames, durations = _render_rgb_keyframes(card, theme, smooth_video=False)
+    scene, _keyframes, rgb_frames, durations = _render_rgb_keyframes(
+        card, theme, smooth_video=False
+    )
 
     # Quantize all frames against one shared palette so the static CRT bezel stays rock-solid
     # with zero dither shimmer and tiny delta-optimized GIF file size!

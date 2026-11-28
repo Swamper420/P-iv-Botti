@@ -518,6 +518,100 @@ class RenderingTests(unittest.TestCase):
         # Disabling waifu visibly changes the right desktop region
         self.assertNotEqual(with_waifu.tobytes(), without_waifu.tobytes())
 
+    def test_xp_soundtrack_synthesis_and_mp4_audio_toggle(self) -> None:
+        """Windows XP CRT soundtrack synthesizes stereo WAV cues and muxes AAC into MP4."""
+        import wave
+        from bot.rendering.animator import _render_rgb_keyframes
+        from bot.rendering.sound import SAMPLE_RATE, encode_wav_bytes, synthesize_xp_soundtrack
+
+        def _make_photo(color: tuple[int, int, int]) -> bytes:
+            buf = BytesIO()
+            Image.new("RGB", (320, 240), color).save(buf, format="JPEG")
+            return buf.getvalue()
+
+        gallery_card = (
+            Card(title="Äänitesti", subtitle="Kelikamerat", footer="P-iv-Botti")
+            .set_badge("LIVE", BadgeColor.GREEN)
+            .add_image_grid(
+                [_make_photo((40, 100, 180)), _make_photo((180, 110, 50))],
+                labels=["Kamera 1", "Kamera 2"],
+            )
+            .add_table(
+                headers=["Klo", "Tila"],
+                rows=[[f"{10 + i}:00", f"Rivi {i}"] for i in range(14)],
+            )
+        )
+        scene, kfs, _frames, durs = _render_rgb_keyframes(
+            gallery_card, Theme(), smooth_video=True
+        )
+        reps = [max(1, int(round(d * 24 / 1000.0))) for d in durs]
+        starts, cum = [], 0
+        for rep in reps:
+            starts.append(cum / 24.0)
+            cum += rep
+        total_s = cum / 24.0
+
+        stereo, events = synthesize_xp_soundtrack(
+            kfs,
+            starts,
+            total_s,
+            crt_enabled=scene.crt_enabled,
+            is_error=False,
+            waifu_enabled=True,
+            screen_w=scene.geo.screen_w,
+        )
+        kinds = {e.kind for e in events}
+        for expected in (
+            "crt_degauss",
+            "xp_startup",
+            "mouse_down",
+            "mouse_up",
+            "xp_nav_click",
+            "scroll_tick",
+            "hdd_seek",
+            "xp_tada",
+            "waifu_happy",
+        ):
+            self.assertIn(expected, kinds)
+
+        wav_bytes = encode_wav_bytes(stereo)
+        self.assertEqual(wav_bytes[:4], b"RIFF")
+        with wave.open(BytesIO(wav_bytes), "rb") as wf:
+            self.assertEqual(wf.getnchannels(), 2)
+            self.assertEqual(wf.getsampwidth(), 2)
+            self.assertEqual(wf.getframerate(), SAMPLE_RATE)
+            self.assertGreater(wf.getnframes(), SAMPLE_RATE)
+
+        # Error card emits xp_error + waifu_error, and waifu_enabled=False silences waifu cues
+        _stereo_err, err_events = synthesize_xp_soundtrack(
+            kfs[:3],
+            starts[:3],
+            1.5,
+            crt_enabled=True,
+            is_error=True,
+            waifu_enabled=True,
+        )
+        err_kinds = {e.kind for e in err_events}
+        self.assertIn("xp_error", err_kinds)
+        self.assertIn("waifu_error", err_kinds)
+
+        _stereo_nowaifu, nowaifu_events = synthesize_xp_soundtrack(
+            kfs,
+            starts,
+            total_s,
+            crt_enabled=True,
+            is_error=False,
+            waifu_enabled=False,
+        )
+        self.assertFalse(any(e.kind.startswith("waifu_") for e in nowaifu_events))
+
+        # MP4 includes AAC (mp4a) track when sound_enabled=True and omits it when False
+        compact = Card(title="Ääni MP4").add_text("Hei!")
+        with_sound = render_card_video(compact, Theme(sound_enabled=True))
+        without_sound = render_card_video(compact, Theme(sound_enabled=False))
+        self.assertIn(b"mp4a", with_sound.data)
+        self.assertNotIn(b"mp4a", without_sound.data)
+
     def test_sanitize_for_pil_and_icons(self) -> None:
         self.assertEqual(sanitize_for_pil("⚠️ Sää 🌡️ Lämpö -4.2°C • Tampere"), "Sää Lämpö -4.2°C • Tampere")
         self.assertEqual(sanitize_for_pil("↙ Lounas • äöåÄÖÅ"), "Lounas • äöåÄÖÅ")

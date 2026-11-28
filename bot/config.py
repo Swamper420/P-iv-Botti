@@ -265,6 +265,7 @@ class RenderingConfig:
     video_format: str = "mp4"
     ffmpeg_path: str = "ffmpeg"
     waifu_enabled: bool = True
+    sound_enabled: bool = True
 
 
 @dataclass(frozen=True)
@@ -1034,6 +1035,7 @@ class BotConfig:
             video_format=render_video_format,
             ffmpeg_path=os.getenv("RENDER_FFMPEG_PATH", "ffmpeg").strip() or "ffmpeg",
             waifu_enabled=(os.getenv("RENDER_WAIFU", "true").strip().lower() != "false"),
+            sound_enabled=(os.getenv("RENDER_SOUND", "true").strip().lower() != "false"),
         )
 
         maraton_enabled = (

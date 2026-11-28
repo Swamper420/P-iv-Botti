@@ -227,6 +227,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config.rendering.video_format, "mp4")
         self.assertEqual(config.rendering.ffmpeg_path, "ffmpeg")
         self.assertTrue(config.rendering.waifu_enabled)
+        self.assertTrue(config.rendering.sound_enabled)
 
     def test_rendering_custom_config(self) -> None:
         env = {
@@ -238,6 +239,7 @@ class ConfigTests(unittest.TestCase):
             "RENDER_VIDEO_FORMAT": "gif",
             "RENDER_FFMPEG_PATH": "/usr/local/bin/ffmpeg",
             "RENDER_WAIFU": "false",
+            "RENDER_SOUND": "false",
         }
         with patch("bot.config._load_env_file"):
             with patch.dict(os.environ, env, clear=True):
@@ -250,6 +252,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config.rendering.video_format, "gif")
         self.assertEqual(config.rendering.ffmpeg_path, "/usr/local/bin/ffmpeg")
         self.assertFalse(config.rendering.waifu_enabled)
+        self.assertFalse(config.rendering.sound_enabled)
 
     def test_invalid_rendering_width_raises_error(self) -> None:
         for invalid_val in ["100", "5000", "not_an_int"]:

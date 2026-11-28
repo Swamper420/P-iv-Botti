@@ -76,6 +76,7 @@ class Theme:
     video_format: str = "mp4"  # "mp4", "gif", "png"
     ffmpeg_path: str = "ffmpeg"
     waifu_enabled: bool = True
+    sound_enabled: bool = True
 
 
 XP_THEME = Theme()
@@ -94,6 +95,7 @@ def theme_from_config(rendering_config: Any) -> Theme:
     raw_fmt = str(getattr(rendering_config, "video_format", "mp4") or "mp4").strip().lower()
     ffmpeg_path = str(getattr(rendering_config, "ffmpeg_path", "ffmpeg") or "ffmpeg").strip()
     waifu_enabled = bool(getattr(rendering_config, "waifu_enabled", True))
+    sound_enabled = bool(getattr(rendering_config, "sound_enabled", True))
     try:
         card_width = int(card_width)
     except (TypeError, ValueError):
@@ -116,6 +118,7 @@ def theme_from_config(rendering_config: Any) -> Theme:
         video_format=video_format,
         ffmpeg_path=ffmpeg_path,
         waifu_enabled=waifu_enabled,
+        sound_enabled=sound_enabled,
     )
 
 
