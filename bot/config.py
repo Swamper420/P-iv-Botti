@@ -261,6 +261,7 @@ class RenderingConfig:
     theme: str = "xp"
     card_width: int = 800
     font_family: str = "auto"
+    animated: bool = True
 
 
 @dataclass(frozen=True)
@@ -1020,6 +1021,7 @@ class BotConfig:
             theme=os.getenv("RENDER_THEME", "xp").strip() or "xp",
             card_width=render_card_width,
             font_family=os.getenv("RENDER_FONT_FAMILY", "auto").strip() or "auto",
+            animated=(os.getenv("RENDER_ANIMATED", "true").strip().lower() != "false"),
         )
 
         maraton_enabled = (

@@ -9,7 +9,7 @@ from bot.commands.message_utils import (
     reply_with_image,
     split_message,
 )
-from bot.rendering import Card
+from bot.rendering import Card, Theme
 
 
 class MessageUtilsTests(unittest.IsolatedAsyncioTestCase):
@@ -64,14 +64,41 @@ class MessageUtilsTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RuntimeError):
             await reply_with_image(update, dummy_png)
 
+    async def test_reply_with_image_routes_gif_to_animation(self) -> None:
+        update = MagicMock()
+        update.effective_message.reply_animation = AsyncMock()
+        update.effective_message.reply_photo = AsyncMock()
+
+        dummy_gif = b"GIF89a\x01\x00\x01\x00fake_gif_data"
+        await reply_with_image(update, dummy_gif, caption="Anim", filename="test.png")
+
+        update.effective_message.reply_animation.assert_awaited_once()
+        update.effective_message.reply_photo.assert_not_awaited()
+        call_kwargs = update.effective_message.reply_animation.call_args.kwargs
+        self.assertEqual(call_kwargs["caption"], "Anim")
+        self.assertEqual(call_kwargs["animation"].filename, "test.gif")
+
     async def test_reply_with_card(self) -> None:
         update = MagicMock()
+        update.effective_message.reply_animation = AsyncMock()
         update.effective_message.reply_photo = AsyncMock()
 
         card = Card(title="Testikortti").add_text("Sisältöä")
         await reply_with_card(update, card, caption="Otsikko")
 
+        update.effective_message.reply_animation.assert_awaited_once()
+        update.effective_message.reply_photo.assert_not_awaited()
+
+    async def test_reply_with_card_static_png_when_not_animated(self) -> None:
+        update = MagicMock()
+        update.effective_message.reply_animation = AsyncMock()
+        update.effective_message.reply_photo = AsyncMock()
+
+        card = Card(title="Staattinen").add_text("Sisältöä")
+        await reply_with_card(update, card, theme=Theme(animated=False), filename="static.png")
+
         update.effective_message.reply_photo.assert_awaited_once()
+        update.effective_message.reply_animation.assert_not_awaited()
 
 
 if __name__ == "__main__":

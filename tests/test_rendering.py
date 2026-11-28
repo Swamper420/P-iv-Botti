@@ -32,8 +32,10 @@ from bot.rendering import (
     TimelineItem,
     build_crt_glass_overlay_svg,
     build_crt_monitor_svg,
+    compute_crt_4_3_geometry,
     compute_crt_geometry,
     render_card,
+    render_card_gif,
     render_table_card,
     render_text_card,
     theme_from_config,
@@ -225,13 +227,14 @@ class RenderingTests(unittest.TestCase):
         self.assertGreater(img.height, 500)
 
     def test_image_element_tall_photo_respects_max_height(self) -> None:
-        """Tall photos must be constrained to max_height and stay centered."""
+        """Tall photos stay inside the fixed 4:3 CRT desktop monitor without stretching it."""
         tall_bytes = self._make_test_jpeg(width=640, height=1000)
         card = Card(title="Pitkä kuva").add_image(tall_bytes, max_height=300)
         raw_bytes = render_card(card)
         img = self._assert_valid_png(raw_bytes)
-        # 300px photo + header/footer chrome should stay compact
-        self.assertLess(img.height, 600)
+        geo = compute_crt_4_3_geometry(800)
+        self.assertEqual(img.width, geo.total_w)
+        self.assertEqual(img.height, geo.total_h)
 
     def test_image_element_corrupt_bytes_renders_placeholder(self) -> None:
         """Corrupt image bytes must not crash rendering."""
@@ -410,6 +413,62 @@ class RenderingTests(unittest.TestCase):
         # Bright yellow text must darken for contrast while remaining non-white
         adapted_yellow = _ensure_readable_on_light("#facc15", "#ece9d8")
         self.assertNotEqual(adapted_yellow, "#facc15")
+
+    def test_crt_monitor_is_always_4_3(self) -> None:
+        """All default cards render inside a fixed 4:3 CRT monitor regardless of content length."""
+        geo = compute_crt_4_3_geometry(800)
+        self.assertAlmostEqual(geo.screen_w / geo.screen_h, 4.0 / 3.0, places=2)
+
+        short_card = Card(title="Lyhyt").add_text("Hei")
+        long_card = Card(title="Pitkä").add_table(
+            headers=["Nimi", "Arvo"],
+            rows=[[f"Rivi {i}", str(i * 100)] for i in range(25)],
+        )
+        short_img = self._assert_valid_png(render_card(short_card))
+        long_img = self._assert_valid_png(render_card(long_card))
+        self.assertEqual(short_img.size, (geo.total_w, geo.total_h))
+        self.assertEqual(long_img.size, (geo.total_w, geo.total_h))
+
+    def test_render_card_gif_short_scroll_and_gallery(self) -> None:
+        """Animated GIFs render cleanly for short, scrollable, and multi-photo gallery cards."""
+        geo = compute_crt_4_3_geometry(800)
+
+        # 1. Short living desktop card
+        short_card = Card(title="Lyhyt", footer="XP").add_code_block("dir")
+        short_gif = render_card_gif(short_card)
+        self.assertTrue(short_gif[:6] in (b"GIF87a", b"GIF89a"))
+        with Image.open(BytesIO(short_gif)) as im:
+            self.assertEqual(im.size, (geo.total_w, geo.total_h))
+            self.assertGreaterEqual(getattr(im, "n_frames", 1), 4)
+
+        # 2. Long scrollable card (cursor grabs & drags XP scrollbar)
+        scroll_card = (
+            Card(title="Pitkä lista", subtitle="Paljon rivejä", footer="P-iv-Botti")
+            .add_table(
+                headers=["Pelaaja", "Pisteet"],
+                rows=[[f"Pelaaja {i}", str(i * 10)] for i in range(22)],
+            )
+            .add_callout("Loppuun vieritetty!", title="Valmis", tone="success")
+        )
+        scroll_gif = render_card_gif(scroll_card)
+        self.assertTrue(scroll_gif[:6] in (b"GIF87a", b"GIF89a"))
+        with Image.open(BytesIO(scroll_gif)) as im:
+            self.assertEqual(im.size, (geo.total_w, geo.total_h))
+            self.assertGreater(getattr(im, "n_frames", 1), 15)
+
+        # 3. Multi-photo gallery card (clicks through photos in Picture & Fax Viewer + scrolls)
+        imgs = [self._make_test_jpeg(color=c) for c in ("#3b82f6", "#f59e0b", "#10b981")]
+        gallery_card = (
+            Card(title="Helsinki, FI", subtitle="Kaisaniemi", footer="Sää")
+            .add_hero("-4.2°C", "Lumisadetta", icon="snow")
+            .add_image_grid(imgs, labels=["1", "2", "3"], caption="3 kulmaa")
+            .add_stat_grid([StatTile("Tuuli", "5 m/s"), StatTile("Kosteus", "80%")], columns=2)
+        )
+        gallery_gif = render_card_gif(gallery_card)
+        self.assertTrue(gallery_gif[:6] in (b"GIF87a", b"GIF89a"))
+        with Image.open(BytesIO(gallery_gif)) as im:
+            self.assertEqual(im.size, (geo.total_w, geo.total_h))
+            self.assertGreater(getattr(im, "n_frames", 1), 15)
 
     def test_sanitize_for_pil_and_icons(self) -> None:
         self.assertEqual(sanitize_for_pil("⚠️ Sää 🌡️ Lämpö -4.2°C • Tampere"), "Sää Lämpö -4.2°C • Tampere")

@@ -352,48 +352,174 @@ def draw_bliss_desktop(width: int, height: int) -> Image.Image:
     yy = np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None]
     xx = np.linspace(0.0, 1.0, w, dtype=np.float32)[None, :]
 
-    # Classic Bliss sky gradient: rich azure top -> pale horizon blue
-    sky_r = np.interp(yy, [0.0, 0.45, 0.78, 1.0], [34, 78, 152, 186])
-    sky_g = np.interp(yy, [0.0, 0.45, 0.78, 1.0], [104, 156, 206, 224])
-    sky_b = np.interp(yy, [0.0, 0.45, 0.78, 1.0], [210, 232, 246, 250])
+    # Classic Bliss sky gradient: deep cerulean top -> bright sky -> hazy horizon
+    sky_r = np.interp(yy, [0.0, 0.36, 0.62, 0.78, 1.0], [28, 68, 126, 174, 198])
+    sky_g = np.interp(yy, [0.0, 0.36, 0.62, 0.78, 1.0], [96, 148, 194, 218, 232])
+    sky_b = np.interp(yy, [0.0, 0.36, 0.62, 0.78, 1.0], [208, 232, 246, 251, 254])
 
     r = np.broadcast_to(sky_r, (h, w)).copy()
     g = np.broadcast_to(sky_g, (h, w)).copy()
     b = np.broadcast_to(sky_b, (h, w)).copy()
 
-    # Soft painted cumulus cloud wisps across upper/mid sky
+    # Sculpted fluffy cumulus cloud banks across upper/mid sky
     clouds = (
-        (0.18, 0.22, 0.22, 0.08, 0.55),
-        (0.46, 0.16, 0.26, 0.09, 0.48),
-        (0.78, 0.26, 0.24, 0.08, 0.52),
-        (0.64, 0.40, 0.30, 0.07, 0.32),
-        (0.14, 0.46, 0.24, 0.07, 0.30),
+        (0.14, 0.24, 0.19, 0.075, 0.62),
+        (0.22, 0.21, 0.14, 0.065, 0.56),
+        (0.42, 0.16, 0.24, 0.085, 0.52),
+        (0.52, 0.19, 0.18, 0.070, 0.46),
+        (0.76, 0.23, 0.23, 0.080, 0.58),
+        (0.86, 0.27, 0.16, 0.065, 0.48),
+        (0.62, 0.40, 0.30, 0.065, 0.34),
+        (0.12, 0.46, 0.22, 0.065, 0.36),
+        (0.32, 0.50, 0.25, 0.055, 0.24),
     )
     for cx, cy, rx, ry, strength in clouds:
         dist2 = ((xx - cx) / rx) ** 2 + ((yy - cy) / ry) ** 2
-        alpha = np.clip(1.0 - dist2, 0.0, 1.0) ** 1.7 * strength
-        r = r * (1.0 - alpha) + 248.0 * alpha
-        g = g * (1.0 - alpha) + 251.0 * alpha
-        b = b * (1.0 - alpha) + 255.0 * alpha
+        alpha = np.clip(1.0 - dist2, 0.0, 1.0) ** 1.65 * strength
+        # Slight warm-white cloud tops & cool-soft undersides
+        shade = np.clip((yy - (cy - ry)) / max(0.01, 2.0 * ry), 0.0, 1.0)
+        cr = 252.0 - 16.0 * shade
+        cg = 254.0 - 12.0 * shade
+        cb = 255.0 - 4.0 * shade
+        r = r * (1.0 - alpha) + cr * alpha
+        g = g * (1.0 - alpha) + cg * alpha
+        b = b * (1.0 - alpha) + cb * alpha
 
-    # Rolling lush green Bliss hills along lower ~32% of screen
-    hill_back_y = 0.70 + 0.04 * np.sin(xx * 5.2 + 0.8) - 0.025 * xx
+    # Distant soft rolling hill (left-to-right gentle rise)
+    hill_back_y = 0.63 + 0.035 * np.sin(xx * 4.8 + 0.6) - 0.03 * xx
     back_mask = yy >= hill_back_y
-    back_depth = np.clip((yy - hill_back_y) / 0.25, 0.0, 1.0)
-    r = np.where(back_mask, 88.0 - 24.0 * back_depth, r)
-    g = np.where(back_mask, 162.0 - 34.0 * back_depth, g)
-    b = np.where(back_mask, 52.0 - 16.0 * back_depth, b)
+    back_depth = np.clip((yy - hill_back_y) / 0.22, 0.0, 1.0)
+    r = np.where(back_mask, 82.0 - 20.0 * back_depth, r)
+    g = np.where(back_mask, 152.0 - 30.0 * back_depth, g)
+    b = np.where(back_mask, 54.0 - 16.0 * back_depth, b)
 
-    hill_front_y = 0.77 - 0.045 * np.sin(xx * 4.4 - 0.5) + 0.03 * (xx - 0.35) ** 2
+    # Iconic sunlit foreground Bliss green grass hill with bright sunlit crest
+    hill_front_y = 0.72 - 0.055 * np.sin(xx * 3.9 - 0.4) + 0.035 * (xx - 0.32) ** 2
     front_mask = yy >= hill_front_y
-    front_depth = np.clip((yy - hill_front_y) / 0.24, 0.0, 1.0)
-    r = np.where(front_mask, 108.0 - 36.0 * front_depth, r)
-    g = np.where(front_mask, 186.0 - 52.0 * front_depth, g)
-    b = np.where(front_mask, 56.0 - 20.0 * front_depth, b)
+    front_depth = np.clip((yy - hill_front_y) / 0.26, 0.0, 1.0)
+    sunlit = np.exp(-((front_depth - 0.08) / 0.14) ** 2) * 26.0
+    r = np.where(front_mask, 108.0 + sunlit * 0.9 - 38.0 * front_depth, r)
+    g = np.where(front_mask, 188.0 + sunlit * 0.7 - 56.0 * front_depth, g)
+    b = np.where(front_mask, 48.0 - 18.0 * front_depth, b)
 
     arr = np.stack([r, g, b], axis=2)
     np.clip(arr, 0.0, 255.0, out=arr)
     return Image.fromarray(arr.astype(np.uint8), mode="RGB")
+
+
+def _draw_shortcut_arrow(draw: ImageDraw.ImageDraw, x: int, y: int) -> None:
+    """Draw the classic tiny Windows XP white square shortcut arrow badge."""
+    draw.rectangle([(x, y), (x + 8, y + 8)], fill="#ffffff", outline="#555555", width=1)
+    draw.line([(x + 2, y + 6), (x + 6, y + 2)], fill="#000000", width=1)
+    draw.line([(x + 3, y + 2), (x + 6, y + 2)], fill="#000000", width=1)
+    draw.line([(x + 6, y + 2), (x + 6, y + 5)], fill="#000000", width=1)
+
+
+def _draw_desktop_icon_glyph(draw: ImageDraw.ImageDraw, kind: str, cx: int, top_y: int) -> None:
+    """Draw crisp 28x28 retro Windows XP desktop icons."""
+    x = cx - 14
+    y = top_y
+
+    if kind == "computer":
+        # Classic beige CRT monitor + blue XP screen + desktop case
+        draw.rectangle([(x + 4, y + 2), (x + 23, y + 17)], fill="#dcd6c4", outline="#4a463c", width=1)
+        draw.rectangle([(x + 6, y + 4), (x + 21, y + 15)], fill="#2b7be4", outline="#1d4ed8", width=1)
+        draw.line([(x + 7, y + 5), (x + 15, y + 5)], fill="#93c5fd", width=1)
+        # Stand + horizontal desktop tower
+        draw.rectangle([(x + 11, y + 17), (x + 16, y + 19)], fill="#a8a18e")
+        draw.rectangle([(x + 2, y + 19), (x + 25, y + 25)], fill="#e6e1d1", outline="#5c574b", width=1)
+        draw.rectangle([(x + 19, y + 21), (x + 23, y + 23)], fill="#22c55e")
+        draw.line([(x + 5, y + 22), (x + 14, y + 22)], fill="#8a8474", width=1)
+        return
+
+    if kind == "documents":
+        # Classic golden-yellow Windows XP open folder with white paper inside
+        draw.polygon(
+            [(x + 2, y + 7), (x + 10, y + 7), (x + 12, y + 10), (x + 24, y + 10), (x + 24, y + 24), (x + 2, y + 24)],
+            fill="#d9a12b",
+            outline="#7c5210",
+        )
+        # White papers peeking out
+        draw.rectangle([(x + 5, y + 5), (x + 21, y + 16)], fill="#ffffff", outline="#94a3b8", width=1)
+        draw.line([(x + 8, y + 8), (x + 18, y + 8)], fill="#94a3b8", width=1)
+        draw.line([(x + 8, y + 11), (x + 16, y + 11)], fill="#cbd5e1", width=1)
+        # Front golden folder flap
+        draw.polygon(
+            [(x + 2, y + 12), (x + 25, y + 12), (x + 23, y + 24), (x + 3, y + 24)],
+            fill="#f7cf57",
+            outline="#9a6912",
+        )
+        draw.line([(x + 4, y + 13), (x + 23, y + 13)], fill="#fef08a", width=1)
+        return
+
+    if kind == "ie":
+        # Classic glossy blue Windows XP Internet Explorer 'e' + gold orbital ring
+        draw.ellipse([(x + 4, y + 3), (x + 24, y + 23)], fill="#1c86ee", outline="#0d4f9e", width=1)
+        draw.ellipse([(x + 8, y + 7), (x + 20, y + 16)], fill="#ffffff")
+        draw.rectangle([(x + 7, y + 12), (x + 23, y + 15)], fill="#1c86ee")
+        draw.rectangle([(x + 14, y + 15), (x + 24, y + 19)], fill="#7ebbf4")
+        draw.arc([(x + 1, y + 6), (x + 27, y + 22)], start=140, end=330, fill="#facc15", width=2)
+        draw.arc([(x + 2, y + 7), (x + 26, y + 21)], start=20, end=155, fill="#f59e0b", width=2)
+        return
+
+    if kind == "recycle":
+        # Classic XP translucent blue-gray mesh Recycle Bin
+        draw.polygon(
+            [(x + 5, y + 6), (x + 23, y + 6), (x + 20, y + 25), (x + 8, y + 25)],
+            fill="#c7d8ea",
+            outline="#476382",
+        )
+        draw.ellipse([(x + 5, y + 4), (x + 23, y + 9)], fill="#e2edf8", outline="#476382", width=1)
+        # Crumpled paper peeking out
+        draw.polygon([(x + 9, y + 6), (x + 13, y + 3), (x + 17, y + 5), (x + 15, y + 8)], fill="#ffffff", outline="#94a3b8")
+        # Vertical bin ribs + tiny green recycle arrow mark
+        for rx in (10, 14, 18):
+            draw.line([(x + rx, y + 9), (x + rx, y + 23)], fill="#7b96b3", width=1)
+        draw.rectangle([(x + 11, y + 14), (x + 17, y + 19)], outline="#16a34a", width=2)
+        return
+
+    # "bot": P-iv-Botti XP desktop shortcut icon
+    draw.rectangle([(x + 3, y + 3), (x + 24, y + 22)], fill="#0f172a", outline="#38bdf8", width=1)
+    draw.rectangle([(x + 4, y + 4), (x + 23, y + 8)], fill="#0054e3")
+    draw.rectangle([(x + 7, y + 12), (x + 10, y + 15)], fill="#4ade80")
+    draw.rectangle([(x + 16, y + 12), (x + 19, y + 15)], fill="#4ade80")
+    draw.line([(x + 8, y + 18), (x + 18, y + 18)], fill="#38bdf8", width=1)
+    _draw_shortcut_arrow(draw, x + 2, y + 17)
+
+
+def draw_xp_desktop_icons(
+    draw: ImageDraw.ImageDraw,
+    screen_h: int,
+    taskbar_h: int,
+    font_label: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+    col_cx: int = 36,
+) -> None:
+    """Draw a column of authentic Windows XP desktop icons along the left side of Bliss."""
+    icons = (
+        ("computer", ("Oma", "tietokone")),
+        ("documents", ("Omat", "tiedostot")),
+        ("ie", ("Internet", "Explorer")),
+        ("recycle", ("Roskakori",)),
+        ("bot", ("P-iv-Botti",)),
+    )
+    avail_h = screen_h - taskbar_h - 14
+    slot_h = 68
+    y = 14
+    for kind, label_lines in icons:
+        if y + 54 > avail_h:
+            break
+        _draw_desktop_icon_glyph(draw, kind, col_cx, y)
+        ly = y + 31
+        for line in label_lines:
+            tb = draw.textbbox((0, 0), line, font=font_label)
+            tw = tb[2] - tb[0]
+            tx = col_cx - tw // 2 - tb[0]
+            ty = ly - tb[1]
+            # Classic XP crisp dark shadow behind white desktop icon text
+            draw.text((tx + 1, ty + 1), line, font=font_label, fill="#0b1f44")
+            draw.text((tx, ty), line, font=font_label, fill="#ffffff")
+            ly += 12
+        y += slot_h
 
 
 def _draw_windows_flag(draw: ImageDraw.ImageDraw, x: int, y: int, size: int = 14) -> None:
@@ -520,24 +646,23 @@ def draw_xp_taskbar(
     font_tab: ImageFont.FreeTypeFont | ImageFont.ImageFont,
     font_clock: ImageFont.FreeTypeFont | ImageFont.ImageFont,
     taskbar_h: int = 28,
+    net_rx: bool = True,
+    net_tx: bool = True,
 ) -> None:
-    """Draw the iconic Windows XP Luna Taskbar along the bottom of the screen image."""
+    """Draw the iconic Windows XP Luna Taskbar with Quick Launch and System Tray."""
     sw, sh = img.size
     ty = sh - taskbar_h
 
     # Main glossy Luna taskbar bar
     paste_vertical_gradient(img, 0, ty, sw, taskbar_h, palette.taskbar_stops)
-    # Bright glossy top highlight edge
     draw.line([(0, ty), (sw - 1, ty)], fill="#6ca9ff" if palette.name == "luna_blue" else "#ffffff", width=1)
 
     # === ICONIC GREEN START BUTTON ===
     start_w = min(92, max(72, int(sw * 0.13)))
     start_mask = _start_button_mask(start_w, taskbar_h)
     paste_vertical_gradient(img, 0, ty, start_w, taskbar_h, palette.start_stops, mask=start_mask)
-    # Subtle highlight along top of start button
     draw.line([(0, ty + 1), (start_w - 10, ty + 1)], fill="#a9e892", width=1)
 
-    # Wavy 4-color Windows flag + "start" label
     flag_x = 10
     flag_y = ty + (taskbar_h - 14) // 2
     _draw_windows_flag(draw, flag_x, flag_y, size=13)
@@ -550,6 +675,34 @@ def draw_xp_taskbar(
     draw.text((sx + 1, sy + 1), start_txt, font=font_start, fill="#164a12")
     draw.text((sx, sy), start_txt, font=font_start, fill="#ffffff")
 
+    # === QUICK LAUNCH MINI ICONS (Show Desktop + IE) ===
+    ql_x = start_w + 6
+    if sw >= 440:
+        # Subtle dotted drag handle
+        for dy in range(5, taskbar_h - 5, 3):
+            draw.point((ql_x, ty + dy), fill="#13388a")
+            draw.point((ql_x + 1, ty + dy + 1), fill="#6ca9ff")
+        # Mini "Show Desktop" blotter icon
+        sd_x = ql_x + 6
+        sd_y = ty + (taskbar_h - 12) // 2
+        draw.rectangle([(sd_x, sd_y + 2), (sd_x + 11, sd_y + 11)], fill="#f8fafc", outline="#1e3a8a", width=1)
+        draw.rectangle([(sd_x + 1, sd_y + 3), (sd_x + 10, sd_y + 5)], fill="#3b82f6")
+        draw.line([(sd_x + 6, sd_y + 1), (sd_x + 11, sd_y + 7)], fill="#f59e0b", width=2)
+        # Mini IE 'e' icon
+        ie_x = sd_x + 16
+        ie_y = ty + (taskbar_h - 12) // 2
+        draw.ellipse([(ie_x, ie_y), (ie_x + 11, ie_y + 11)], fill="#38bdf8", outline="#0f3d8a", width=1)
+        draw.line([(ie_x + 2, ie_y + 6), (ie_x + 9, ie_y + 6)], fill="#ffffff", width=1)
+        draw.arc([(ie_x - 1, ie_y + 2), (ie_x + 12, ie_y + 10)], start=145, end=330, fill="#fde047", width=1)
+        # Separator after Quick Launch
+        sep_x = ie_x + 16
+        for dy in range(5, taskbar_h - 5, 3):
+            draw.point((sep_x, ty + dy), fill="#13388a")
+            draw.point((sep_x + 1, ty + dy + 1), fill="#6ca9ff")
+        tab_x = sep_x + 6
+    else:
+        tab_x = start_w + 8
+
     # === SYSTEM TRAY (NOTIFICATION AREA) ON RIGHT ===
     try:
         clock_txt = datetime.now(HELSINKI_TZ).strftime("%H:%M")
@@ -559,43 +712,50 @@ def draw_xp_taskbar(
     clock_w = cb[2] - cb[0]
     clock_h = cb[3] - cb[1]
 
-    tray_w = max(72, clock_w + 38)
+    tray_w = max(86, clock_w + 54)
     tray_x = sw - tray_w
     paste_vertical_gradient(img, tray_x, ty, tray_w, taskbar_h, palette.systray_stops)
-    # Crisp bevel divider at left of system tray
     draw.line([(tray_x, ty), (tray_x, sh - 1)], fill="#0d4288" if palette.name == "luna_blue" else "#7f8496", width=1)
     draw.line([(tray_x + 1, ty + 1), (tray_x + 1, sh - 1)], fill="#4bc0ff" if palette.name == "luna_blue" else "#e2e6f2", width=1)
 
-    # Tiny network tray icon (two little glowing monitors)
-    nx = tray_x + 8
+    # Classic XP volume speaker icon
+    sp_x = tray_x + 7
+    sp_y = ty + (taskbar_h - 10) // 2
+    draw.polygon(
+        [(sp_x, sp_y + 3), (sp_x + 3, sp_y + 3), (sp_x + 6, sp_y), (sp_x + 6, sp_y + 9), (sp_x + 3, sp_y + 6), (sp_x, sp_y + 6)],
+        fill="#e2e8f0",
+        outline="#1e3a8a",
+    )
+    draw.line([(sp_x + 8, sp_y + 3), (sp_x + 8, sp_y + 6)], fill="#e0f2fe", width=1)
+
+    # Twin glowing network activity monitors (blink dynamically across GIF frames!)
+    nx = sp_x + 13
     ny = ty + (taskbar_h - 11) // 2
+    rx_color = "#38e8ff" if net_rx else "#14486b"
+    tx_color = "#4ade80" if net_tx else "#14532d"
     draw.rectangle([(nx, ny + 3), (nx + 6, ny + 8)], fill="#1e293b", outline="#e2e8f0", width=1)
-    draw.rectangle([(nx + 1, ny + 4), (nx + 5, ny + 7)], fill="#38bdf8")
+    draw.rectangle([(nx + 1, ny + 4), (nx + 5, ny + 7)], fill=rx_color)
     draw.rectangle([(nx + 5, ny), (nx + 11, ny + 5)], fill="#1e293b", outline="#e2e8f0", width=1)
-    draw.rectangle([(nx + 6, ny + 1), (nx + 10, ny + 4)], fill="#4ade80")
+    draw.rectangle([(nx + 6, ny + 1), (nx + 10, ny + 4)], fill=tx_color)
 
     # System tray clock
-    clock_x = sw - clock_w - 10 - cb[0]
+    clock_x = sw - clock_w - 9 - cb[0]
     clock_y = ty + (taskbar_h - clock_h) // 2 - cb[1]
     clock_fg = "#1e2436" if palette.name == "silver" else "#ffffff"
     draw.text((clock_x, clock_y), clock_txt, font=font_clock, fill=clock_fg)
 
     # === ACTIVE WINDOW TASKBAR TAB ===
-    tab_x = start_w + 8
-    tab_max_w = max(80, min(220, tray_x - tab_x - 10))
+    tab_max_w = max(80, min(210, tray_x - tab_x - 10))
     if tab_max_w >= 80:
         tab_y = ty + 3
         tab_h = taskbar_h - 6
         tab_mask = _all_rounded_mask(tab_max_w, tab_h, 3)
         paste_vertical_gradient(img, tab_x, tab_y, tab_max_w, tab_h, palette.taskbar_active_stops, mask=tab_mask)
-        # Sunken active tab border
         draw.line([(tab_x + 2, tab_y), (tab_x + tab_max_w - 3, tab_y)], fill="#10327a", width=1)
         draw.line([(tab_x + 2, tab_y + tab_h - 1), (tab_x + tab_max_w - 3, tab_y + tab_h - 1)], fill="#4d88f0", width=1)
 
-        # Mini icon inside taskbar tab
         draw_xp_program_icon(draw, tab_x + 5, tab_y + (tab_h - 14) // 2, kind=icon_kind, size=14)
 
-        # Truncated title text
         clean_title = sanitize_for_pil(window_title).strip() or "P-iv-Botti"
         avail_txt_w = tab_max_w - 28
         shown = clean_title
@@ -612,6 +772,307 @@ def draw_xp_taskbar(
             font=font_tab,
             fill=tab_fg,
         )
+
+
+def draw_xp_scrollbar(
+    img: Image.Image,
+    draw: ImageDraw.ImageDraw,
+    palette: XPPalette,
+    x: int,
+    y: int,
+    height: int,
+    scroll_frac: float = 0.0,
+    visible_ratio: float = 0.5,
+    hovered: bool = False,
+    pressed: bool = False,
+    bar_w: int = 16,
+) -> tuple[int, int, int, int]:
+    """Draw an authentic Windows XP Luna vertical scrollbar.
+
+    Returns the thumb bounding box ``(thumb_x, thumb_y, thumb_w, thumb_h)``.
+    """
+    h = max(48, int(height))
+    btn_h = bar_w
+
+    # Classic cream-silver vertical scrollbar track
+    draw.rectangle([(x, y), (x + bar_w - 1, y + h - 1)], fill="#f4f2eb")
+    draw.line([(x, y), (x, y + h - 1)], fill="#d9d5c8", width=1)
+    draw.line([(x + 1, y), (x + 1, y + h - 1)], fill="#ece9df", width=1)
+
+    if palette.name == "olive":
+        btn_stops = ((0.0, (226, 232, 206)), (0.55, (198, 210, 168)), (1.0, (176, 190, 144)))
+        thumb_stops = (
+            ((0.0, (214, 224, 188)), (0.55, (182, 198, 146)), (1.0, (158, 176, 122)))
+            if not (hovered or pressed)
+            else ((0.0, (200, 214, 168)), (0.55, (162, 184, 122)), (1.0, (140, 162, 102)))
+        )
+        border_col = "#93a070"
+        arrow_col = "#3e5220"
+    elif palette.name == "silver":
+        btn_stops = ((0.0, (242, 244, 248)), (0.55, (216, 220, 230)), (1.0, (194, 198, 212)))
+        thumb_stops = (
+            ((0.0, (238, 240, 246)), (0.55, (206, 210, 222)), (1.0, (182, 186, 202)))
+            if not (hovered or pressed)
+            else ((0.0, (218, 224, 236)), (0.55, (186, 192, 210)), (1.0, (162, 168, 188)))
+        )
+        border_col = "#8e93a6"
+        arrow_col = "#363c50"
+    else:
+        # Iconic Luna Blue periwinkle-sky scrollbar buttons & thumb
+        btn_stops = ((0.0, (226, 236, 253)), (0.55, (194, 214, 250)), (1.0, (170, 198, 246)))
+        if pressed:
+            thumb_stops = ((0.0, (168, 198, 248)), (0.55, (132, 174, 244)), (1.0, (108, 154, 236)))
+        elif hovered:
+            thumb_stops = ((0.0, (206, 224, 254)), (0.55, (168, 199, 250)), (1.0, (144, 182, 246)))
+        else:
+            thumb_stops = ((0.0, (224, 236, 254)), (0.55, (192, 213, 250)), (1.0, (168, 196, 246)))
+        border_col = "#87a4cc"
+        arrow_col = "#2b4d82"
+
+    # Top Up-Arrow button
+    paste_vertical_gradient(img, x + 1, y + 1, bar_w - 2, btn_h - 2, btn_stops)
+    draw.rectangle([(x, y), (x + bar_w - 1, y + btn_h - 1)], outline=border_col, width=1)
+    draw.line([(x + 1, y + 1), (x + bar_w - 2, y + 1)], fill="#ffffff", width=1)
+    cx = x + bar_w // 2
+    draw.polygon([(cx, y + 5), (cx - 4, y + 10), (cx + 4, y + 10)], fill=arrow_col)
+
+    # Bottom Down-Arrow button
+    by = y + h - btn_h
+    paste_vertical_gradient(img, x + 1, by + 1, bar_w - 2, btn_h - 2, btn_stops)
+    draw.rectangle([(x, by), (x + bar_w - 1, by + btn_h - 1)], outline=border_col, width=1)
+    draw.line([(x + 1, by + 1), (x + bar_w - 2, by + 1)], fill="#ffffff", width=1)
+    draw.polygon([(cx, by + btn_h - 6), (cx - 4, by + btn_h - 11), (cx + 4, by + btn_h - 11)], fill=arrow_col)
+
+    # Movable Scrollbar Thumb
+    track_top = y + btn_h + 1
+    track_bot = by - 1
+    track_h = max(20, track_bot - track_top)
+    vis = max(0.14, min(1.0, float(visible_ratio)))
+    thumb_h = max(28, min(track_h, int(round(track_h * vis))))
+    frac = max(0.0, min(1.0, float(scroll_frac)))
+    thumb_y = track_top + int(round((track_h - thumb_h) * frac))
+    thumb_x = x + 1
+    thumb_w = bar_w - 2
+
+    paste_vertical_gradient(img, thumb_x + 1, thumb_y + 1, max(1, thumb_w - 2), max(1, thumb_h - 2), thumb_stops)
+    draw.rectangle(
+        [(thumb_x, thumb_y), (thumb_x + thumb_w - 1, thumb_y + thumb_h - 1)],
+        outline=border_col,
+        width=1,
+    )
+    draw.line([(thumb_x + 1, thumb_y + 1), (thumb_x + thumb_w - 2, thumb_y + 1)], fill="#ffffff", width=1)
+
+    # Iconic 3 horizontal grip ridges in center of XP scrollbar thumb
+    mid_y = thumb_y + thumb_h // 2
+    for dy in (-3, 0, 3):
+        draw.line([(thumb_x + 3, mid_y + dy), (thumb_x + thumb_w - 4, mid_y + dy)], fill="#ffffff", width=1)
+        draw.line([(thumb_x + 4, mid_y + dy + 1), (thumb_x + thumb_w - 3, mid_y + dy + 1)], fill="#6c8fc4", width=1)
+
+    return thumb_x, thumb_y, thumb_w, thumb_h
+
+
+def draw_xp_photo_viewer_toolbar(
+    img: Image.Image,
+    draw: ImageDraw.ImageDraw,
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+    active_index: int,
+    total_count: int,
+    font_small: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+    font_bold: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+    hover_target: str | None = None,
+    pressed_target: str | None = None,
+) -> dict[str, tuple[int, int, int, int]]:
+    """Draw a Windows Picture and Fax Viewer navigation bar below a gallery image.
+
+    Returns interactive button rects ``{"prev": ..., "next": ..., "tab_0": ...}``
+    relative to the drawing canvas coordinates.
+    """
+    paste_vertical_gradient(
+        img,
+        x,
+        y,
+        w,
+        h,
+        ((0.0, (248, 247, 242)), (0.55, (236, 233, 218)), (1.0, (223, 219, 202))),
+    )
+    draw.rectangle([(x, y), (x + w - 1, y + h - 1)], outline="#7f9db9", width=1)
+    draw.line([(x + 1, y + 1), (x + w - 2, y + 1)], fill="#ffffff", width=1)
+
+    def _draw_tool_btn(bx: int, by: int, bw: int, bh: int, label: str, key: str, active: bool = False) -> tuple[int, int, int, int]:
+        is_pressed = pressed_target == key
+        is_hover = hover_target == key
+        if is_pressed:
+            bg_stops = ((0.0, (196, 210, 234)), (1.0, (218, 228, 244)))
+            border = "#316ac5"
+        elif active:
+            bg_stops = ((0.0, (212, 228, 252)), (1.0, (180, 206, 246)))
+            border = "#316ac5"
+        elif is_hover:
+            bg_stops = ((0.0, (255, 248, 224)), (1.0, (252, 224, 152)))
+            border = "#e5a038"
+        else:
+            bg_stops = ((0.0, (254, 254, 252)), (0.65, (239, 236, 226)), (1.0, (218, 214, 198)))
+            border = "#7f9db9"
+
+        paste_vertical_gradient(img, bx + 1, by + 1, max(1, bw - 2), max(1, bh - 2), bg_stops)
+        draw.rectangle([(bx, by), (bx + bw - 1, by + bh - 1)], outline=border, width=1)
+        if not is_pressed:
+            draw.line([(bx + 1, by + 1), (bx + bw - 2, by + 1)], fill="#ffffff", width=1)
+        off = 1 if is_pressed else 0
+
+        if label == "<":
+            cx, cy = bx + bw // 2 + off, by + bh // 2 + off
+            draw.polygon([(cx - 4, cy), (cx + 3, cy - 4), (cx + 3, cy + 4)], fill="#1e40af")
+        elif label == ">":
+            cx, cy = bx + bw // 2 + off, by + bh // 2 + off
+            draw.polygon([(cx + 4, cy), (cx - 3, cy - 4), (cx - 3, cy + 4)], fill="#1e40af")
+        else:
+            tb = draw.textbbox((0, 0), label, font=font_bold)
+            tw, th_ink = tb[2] - tb[0], tb[3] - tb[1]
+            fg = "#0a246a" if active else "#2c2b26"
+            draw.text(
+                (bx + (bw - tw) // 2 - tb[0] + off, by + (bh - th_ink) // 2 - tb[1] + off),
+                label,
+                font=font_bold,
+                fill=fg,
+            )
+        return bx, by, bw, bh
+
+    rects: dict[str, tuple[int, int, int, int]] = {}
+    btn_h = max(18, h - 6)
+    btn_y = y + (h - btn_h) // 2
+    cx = x + 6
+
+    rects["prev"] = _draw_tool_btn(cx, btn_y, 26, btn_h, "<", "prev")
+    cx += 30
+    rects["next"] = _draw_tool_btn(cx, btn_y, 26, btn_h, ">", "next")
+    cx += 34
+
+    # Etched vertical toolbar separator
+    draw.line([(cx - 3, y + 4), (cx - 3, y + h - 5)], fill="#aca899", width=1)
+    draw.line([(cx - 2, y + 4), (cx - 2, y + h - 5)], fill="#ffffff", width=1)
+    cx += 4
+
+    for idx in range(total_count):
+        key = f"tab_{idx}"
+        rects[key] = _draw_tool_btn(cx, btn_y, 22, btn_h, str(idx + 1), key, active=(idx == active_index))
+        cx += 25
+
+    # Right counter label: "Kuva 1 / 4"
+    counter = f"Kuva {active_index + 1} / {total_count}"
+    cb = draw.textbbox((0, 0), counter, font=font_small)
+    cw, ch_ink = cb[2] - cb[0], cb[3] - cb[1]
+    draw.text(
+        (x + w - cw - 8 - cb[0], y + (h - ch_ink) // 2 - cb[1]),
+        counter,
+        font=font_small,
+        fill="#3a3832",
+    )
+    return rects
+
+
+# Authentic pixel-art Windows XP classic white arrow & pointing hand cursors
+_XP_ARROW_PIXELS: tuple[str, ...] = (
+    "B............",
+    "BB...........",
+    "BWB..........",
+    "BWWB.........",
+    "BWWWB........",
+    "BWWWWB.......",
+    "BWWWWWB......",
+    "BWWWWWWB.....",
+    "BWWWWWWWB....",
+    "BWWWWWWWWB...",
+    "BWWWWWWWWWB..",
+    "BWWWWWWBBBBB.",
+    "BWWWBWWB.....",
+    "BWWB.BWWB....",
+    "BWB..BWWB....",
+    "BB....BWWB...",
+    "......BWWB...",
+    ".......BB....",
+)
+
+_XP_HAND_PIXELS: tuple[str, ...] = (
+    ".....BB........",
+    "....BWWB.......",
+    "....BWWB.......",
+    "....BWWB.......",
+    "....BWWB.......",
+    "....BWWBBB.....",
+    "....BWWBWWBB...",
+    "....BWWBWWBWWB.",
+    ".BB.BWWBWWBWWBB",
+    "BWWBBWWWWWWBWWB",
+    "BWWWBWWWWWWWWWB",
+    ".BWWWWWWWWWWWWB",
+    "..BWWWWWWWWWWWB",
+    "..BWWWWWWWWWWB.",
+    "...BWWWWWWWWWB.",
+    "...BWWWWWWWWB..",
+    "....BWWWWWWB...",
+    "....BBBBBBBB...",
+)
+
+
+@functools.lru_cache(maxsize=4)
+def _build_cursor_sprite(kind: str) -> tuple[Image.Image, tuple[int, int]]:
+    """Build crisp RGBA Windows XP cursor sprite with authentic subtle drop shadow.
+
+    Returns ``(sprite_rgba, (hotspot_x, hotspot_y))``.
+    """
+    grid = _XP_HAND_PIXELS if kind == "hand" else _XP_ARROW_PIXELS
+    hotspot = (5, 0) if kind == "hand" else (0, 0)
+    gh = len(grid)
+    gw = len(grid[0])
+    pad_x, pad_y = 3, 3
+    sprite = Image.new("RGBA", (gw + pad_x, gh + pad_y), (0, 0, 0, 0))
+    px = sprite.load()
+    assert px is not None
+
+    # Soft classic XP drop shadow shifted (+2, +2)
+    for r, row in enumerate(grid):
+        for c, ch in enumerate(row):
+            if ch != ".":
+                px[c + 2, r + 2] = (0, 0, 0, 72)
+
+    # Crisp black outline & pure white fill on top
+    for r, row in enumerate(grid):
+        for c, ch in enumerate(row):
+            if ch == "B":
+                px[c, r] = (0, 0, 0, 255)
+            elif ch == "W":
+                px[c, r] = (255, 255, 255, 255)
+
+    return sprite, hotspot
+
+
+def draw_xp_cursor(img: Image.Image, x: int, y: int, kind: str = "arrow") -> None:
+    """Composite an authentic Windows XP mouse cursor with drop shadow onto RGB/RGBA image."""
+    sprite, (hx, hy) = _build_cursor_sprite(kind)
+    dx = int(x) - hx
+    dy = int(y) - hy
+    w, h = img.size
+    sw, sh = sprite.size
+    if dx >= w or dy >= h or dx + sw <= 0 or dy + sh <= 0:
+        return
+
+    # Crop sprite if partially outside screen bounds
+    sx0 = max(0, -dx)
+    sy0 = max(0, -dy)
+    sx1 = min(sw, w - dx)
+    sy1 = min(sh, h - dy)
+    if sx1 <= sx0 or sy1 <= sy0:
+        return
+
+    sub_sprite = sprite.crop((sx0, sy0, sx1, sy1))
+    px0, py0 = max(0, dx), max(0, dy)
+    region = img.crop((px0, py0, px0 + (sx1 - sx0), py0 + (sy1 - sy0))).convert("RGBA")
+    blended = Image.alpha_composite(region, sub_sprite).convert(img.mode)
+    img.paste(blended, (px0, py0))
 
 
 def _draw_caption_button(

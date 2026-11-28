@@ -44,10 +44,11 @@ When extending this project:
 - Shared vision client in `bot/vision.py`:
   - `prepare_image_data_url(...)` (downscale + JPEG + base64 data URL) and `describe_image_with_eyes(...)` (OpenAI-compatible `/v1/chat/completions` client for Eyes, returns "" on failure)
 - Picture rendering system in `bot/rendering/`:
-  - `engine.py`: Windows XP Luna on vintage CRT monitor card renderer (`render_card`, `render_text_card`, `render_table_card`) with exact ink-bbox typography, light-surface contrast adaptation, dynamic height sizing, and system font resolution
-  - `crt_monitor.py`: Parametric beige CRT monitor SVG generator (`build_crt_monitor_svg`, `build_crt_glass_overlay_svg`, `compute_crt_geometry`, `composite_into_crt`), `rsvg-convert` rasterization with pure-PIL fallback, and NumPy CRT scanline/vignette effects
-  - `assets/crt_monitor.svg`: Standalone reference SVG of the vintage beige CRT monitor bezel
-  - `xp_chrome.py`: Authentic Windows XP Luna desktop (Bliss sky/clouds/hills), glossy title bar with caption buttons, menu bar, Explorer ListView headers, segmented green progress bars, notification icons, status bar with resize grip, and Luna taskbar (`start` button + system tray)
+  - `engine.py`: 4:3 Windows XP Luna desktop on vintage CRT monitor renderer (`DesktopScene`, `render_card`, `render_text_card`, `render_table_card`) with scrollable viewport, Picture & Fax Viewer gallery stage, exact ink-bbox typography, light-surface contrast adaptation, and system font resolution
+  - `animator.py`: Animated GIF storyboard engine (`render_card_gif`) choreographing smooth XP cursor glides, clicking through multi-photo galleries, dragging the Luna vertical scrollbar through long content, and subtle living desktop activity (blinking tray network monitors & `cmd.exe` cursor)
+  - `crt_monitor.py`: Strict 4:3 parametric beige CRT monitor SVG generator (`build_crt_monitor_svg`, `build_crt_glass_overlay_svg`, `compute_crt_4_3_geometry`, `compute_crt_geometry`, `CRTCompositor`, `composite_into_crt`), `rsvg-convert` rasterization with a 1:1 zero-dependency Pillow+NumPy fallback, and NumPy CRT scanline/vignette effects
+  - `assets/crt_monitor.svg`: Standalone 4:3 reference SVG of the vintage beige CRT monitor bezel
+  - `xp_chrome.py`: Authentic Windows XP Luna desktop (Bliss sky/clouds/hills, desktop icons), glossy title bar with caption buttons, menu bar, Explorer ListView headers, Luna vertical scrollbar, Picture & Fax Viewer toolbar, segmented green progress bars, notification icons, pixel-art XP arrow/hand cursors, status bar with resize grip, and Luna taskbar (`start` button, Quick Launch, blinking system tray)
   - `icons.py`: Crisp geometric vector icons (`draw_icon`, `weather_icon_name`) and PIL emoji/tofu sanitizer (`sanitize_for_pil`)
   - `models.py`: `Card`, `Badge`, `BadgeColor`, `Theme`, `XP_THEME`, `DARK_THEME` (alias), `theme_from_config(...)`, and element models (`TextElement`, `KeyValuesElement`, `TableElement` with `Badge` cells & `mono_cols`, `DividerElement`, `ProgressBarElement`, `CodeBlockElement`, `ImageElement`, `ImageGridElement`, `SectionHeaderElement`, `HeroElement`, `StatGridElement` / `StatTile`, `TimelineElement` / `TimelineItem`, `BarListElement` / `BarItem`, `RangeBarElement`, `CalloutElement`)
 - Command modules are auto-discovered in `bot/commands/__init__.py` (files ending in `_logic.py` are excluded from registration).
@@ -77,10 +78,10 @@ When extending this project:
 
 ## Rendering System (Picture Responses)
 
-Commands reply with nostalgic **Windows XP Luna** application windows displayed inside a **vintage beige CRT monitor** bezel (rendered via parametric SVG + `rsvg-convert` with a pure-PIL fallback, subtle CRT scanlines, curved glass reflection, Bliss wallpaper, and XP taskbar).
+Commands reply with animated **4:3 Windows XP Luna** desktop GIFs displayed inside a **vintage beige CRT monitor** bezel (strict 4:3 CRT screen with Bliss wallpaper, desktop icons, Quick Launch, blinking system tray, floating XP window, smooth XP cursor & Luna scrollbar scrolling for long content, clickable Picture & Fax Viewer gallery for multi-photo cards, subtle CRT scanlines, and curved glass reflection; zero-dependency Pillow+NumPy fallback matches the SVG 1:1).
 
 ### Visual Styles
-Configure via `RENDER_THEME` (`xp` / `luna_blue` default, `olive`, or `silver`) and `RENDER_CARD_WIDTH` (default `800`). All `Card` elements render as native Windows XP controls (Luna glossy title bar, menu bar, Explorer ListView tables, segmented green progress bars, `cmd.exe` code blocks, pale-yellow notification callouts, and recessed status bar with resize grip).
+Configure via `RENDER_THEME` (`xp` / `luna_blue` default, `olive`, or `silver`), `RENDER_CARD_WIDTH` (default `800`), and `RENDER_ANIMATED` (`true` default sends looping GIFs via Telegram `reply_animation`; `false` sends static 4:3 PNGs). All `Card` elements render as native Windows XP controls (Luna glossy title bar, menu bar, Explorer ListView tables, segmented green progress bars, `cmd.exe` code blocks, pale-yellow notification callouts, and recessed status bar with resize grip).
 
 ### How to Port or Add Picture Responses to a Command
 

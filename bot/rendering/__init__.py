@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+from bot.rendering.animator import render_card_gif
 from bot.rendering.crt_monitor import (
+    CRTCompositor,
     CRTGeometry,
     build_crt_glass_overlay_svg,
     build_crt_monitor_svg,
+    compute_crt_4_3_geometry,
     compute_crt_geometry,
 )
-from bot.rendering.engine import render_card, render_table_card, render_text_card
+from bot.rendering.engine import DesktopScene, render_card, render_table_card, render_text_card
 from bot.rendering.models import (
     DARK_THEME,
     XP_THEME,
@@ -41,12 +44,14 @@ __all__ = [
     "BadgeColor",
     "BarItem",
     "BarListElement",
+    "CRTCompositor",
     "CRTGeometry",
     "CalloutElement",
     "Card",
     "CardElement",
     "CodeBlockElement",
     "DARK_THEME",
+    "DesktopScene",
     "DividerElement",
     "HeroElement",
     "ImageElement",
@@ -65,8 +70,10 @@ __all__ = [
     "XP_THEME",
     "build_crt_glass_overlay_svg",
     "build_crt_monitor_svg",
+    "compute_crt_4_3_geometry",
     "compute_crt_geometry",
     "render_card",
+    "render_card_gif",
     "render_table_card",
     "render_text_card",
     "theme_from_config",

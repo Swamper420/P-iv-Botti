@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import functools
 from io import BytesIO
 from pathlib import Path
@@ -10,9 +11,10 @@ from typing import Sequence
 from PIL import Image, ImageDraw, ImageFont
 
 from bot.rendering.crt_monitor import (
+    CRTCompositor,
     CRTGeometry,
     composite_into_crt,
-    compute_crt_geometry,
+    compute_crt_4_3_geometry,
 )
 from bot.rendering.icons import draw_icon, sanitize_for_pil
 from bot.rendering.models import (
@@ -41,8 +43,12 @@ from bot.rendering.xp_chrome import (
     draw_bliss_desktop,
     draw_xp_badge,
     draw_xp_column_header,
+    draw_xp_cursor,
+    draw_xp_desktop_icons,
     draw_xp_dialog_icon,
     draw_xp_groove,
+    draw_xp_photo_viewer_toolbar,
+    draw_xp_scrollbar,
     draw_xp_segmented_bar,
     draw_xp_status_bar,
     draw_xp_sunken_panel,
@@ -526,8 +532,38 @@ def _tone_xp_colors(tone: str) -> tuple[str, str, str]:
     return "#ffffe1", "#7f9db9", "#003c9e"
 
 
+@dataclass
+class DesktopScene:
+    """Precomputed 4:3 Windows XP desktop layout and static base layer for fast rendering."""
+
+    geo: CRTGeometry
+    crt_enabled: bool
+    screen_w: int
+    screen_h: int
+    win_x: int
+    win_y: int
+    win_w: int
+    win_h: int
+    client_x: int
+    body_y: int
+    client_w: int
+    viewport_w: int
+    viewport_h: int
+    scrollable: bool
+    scrollbar_x: int
+    scrollbar_w: int
+    full_content_h: int
+    max_scroll: int
+    visible_ratio: float
+    gallery_count: int
+    has_code_block: bool
+    icon_kind: str
+    taskbar_h: int
+    base_desktop_img: Image.Image
+
+
 class CardRenderer:
-    """Renders a Card as an authentic Windows XP Luna window inside a CRT monitor."""
+    """Renders a Card as a real 4:3 Windows XP Luna desktop inside a CRT monitor."""
 
     def __init__(self, card: Card, theme: Theme = XP_THEME) -> None:
         self.card = card
@@ -535,7 +571,7 @@ class CardRenderer:
         self.palette = get_xp_palette(theme.xp_style)
 
         # Font hierarchy (Tahoma/XP-proportioned crisp sans + cmd.exe mono)
-        self.font_hero = _load_font("display", 34)
+        self.font_hero = _load_font("display", 32)
         self.font_title = _load_font("bold", 14)
         self.font_subtitle = _load_font("bold", 13)
         self.font_menu = _load_font("regular", 11)
@@ -543,83 +579,128 @@ class CardRenderer:
         self.font_body = _load_font("regular", 13)
         self.font_body_bold = _load_font("bold", 13)
         self.font_primary_item = _load_font("bold", 13)
-        self.font_stat_value = _load_font("bold", 18)
+        self.font_stat_value = _load_font("bold", 17)
         self.font_table_header = _load_font("bold", 11)
         self.font_label = _load_font("regular", 12)
         self.font_mono = _load_font("mono", 12)
         self.font_mono_bold = _load_font("mono_bold", 12)
         self.font_small = _load_font("regular", 11)
         self.font_small_bold = _load_font("bold", 11)
+        self.font_desktop_icon = _load_font("regular", 10)
         self.font_start = _load_font("bold_italic", 14)
         self.font_taskbar = _load_font("regular", 11)
 
-        # Derive screen & window dimensions from target card_width
+        # Strict 4:3 CRT monitor geometry always!
         self.card_width = max(300, int(theme.card_width))
-        probe_geo = compute_crt_geometry(self.card_width, 400)
         self.crt_enabled = bool(getattr(theme, "crt_enabled", True))
+        self.geo = compute_crt_4_3_geometry(self.card_width, max_total_h=self.card.max_height)
 
         if self.crt_enabled:
-            self.screen_w = probe_geo.screen_w
+            self.screen_w = self.geo.screen_w
+            self.screen_h = self.geo.screen_h
         else:
             self.screen_w = self.card_width
+            self.screen_h = max(200, int(round(self.card_width * 3.0 / 4.0)))
+            if self.card.max_height is not None:
+                self.screen_h = min(self.screen_h, max(160, self.card.max_height))
 
-        # Desktop margins around XP window inside CRT glass
-        self.desktop_pad_x = max(6, min(14, int(self.screen_w * 0.014)))
-        self.desktop_pad_top = max(6, min(10, int(self.screen_w * 0.011)))
-        self.desktop_pad_bot = max(5, min(8, int(self.screen_w * 0.010)))
-        self.taskbar_h = 26
-
+        self.taskbar_h = 28
         self.win_border = 3
         self.titlebar_h = 28
         self.menubar_h = 19
         self.statusbar_h = 22
+        self.scrollbar_w = 16
 
-        self.win_w = max(200, self.screen_w - 2 * self.desktop_pad_x)
+        # Leave authentic left desktop icon column on normal 4:3 screens
+        self.show_desktop_icons = self.screen_w >= 520
+        self.desktop_pad_left = 74 if self.show_desktop_icons else max(6, int(self.screen_w * 0.02))
+        self.desktop_pad_right = 14 if self.show_desktop_icons else max(6, int(self.screen_w * 0.02))
+        self.desktop_pad_top = 12 if self.screen_h >= 360 else 6
+        self.desktop_pad_bot = 10 if self.screen_h >= 360 else 6
+
+        self.win_w = max(200, self.screen_w - self.desktop_pad_left - self.desktop_pad_right)
         self.client_w = self.win_w - 2 * self.win_border
-        self.padding = max(10, min(18, theme.padding))
+        self.padding = max(10, min(16, theme.padding))
         self.content_width = max(120, self.client_w - 2 * self.padding)
 
-    def render(self) -> bytes:
-        # Pass 1: Measure exact XP window & screen height
+        # Per-render dynamic state for animated gallery & cmd cursor
+        self._active_photo_index: int = 0
+        self._gallery_hover_target: str | None = None
+        self._gallery_pressed_target: str | None = None
+        self._gallery_toolbar_rects: dict[str, tuple[int, int, int, int]] = {}
+        self._cmd_cursor_on: bool = False
+
+    def _detect_gallery_count(self) -> int:
+        for el in self.card.elements:
+            if isinstance(el, ImageGridElement):
+                imgs = list(el.images or [])[:4]
+                if len(imgs) >= 2:
+                    return len(imgs)
+        return 0
+
+    def _detect_has_code_block(self) -> bool:
+        return any(isinstance(el, CodeBlockElement) for el in self.card.elements)
+
+    def build_scene(self) -> DesktopScene:
+        """Measure card content, determine floating vs scrollable window size, and draw static desktop base."""
         dummy_img = Image.new("RGB", (self.screen_w, 100), color=self.palette.client_bg)
         measure_draw = ImageDraw.Draw(dummy_img)
 
-        client_body_h = self._measure_client_body(measure_draw)
         has_footer = bool(self.card.footer)
         status_h = self.statusbar_h if has_footer else 0
+        avail_desktop_h = max(80, self.screen_h - self.taskbar_h - self.desktop_pad_top - self.desktop_pad_bot)
+        max_win_h = avail_desktop_h
 
-        desired_win_h = self.titlebar_h + 1 + self.menubar_h + client_body_h + status_h + self.win_border
-        desired_screen_h = self.desktop_pad_top + desired_win_h + self.desktop_pad_bot + self.taskbar_h
+        show_menubar = max_win_h >= 140
+        chrome_v = self.titlebar_h + 1 + (self.menubar_h if show_menubar else 0) + status_h + self.win_border
+        max_viewport_h = max(48, max_win_h - chrome_v)
 
-        if self.crt_enabled:
-            geo: CRTGeometry = compute_crt_geometry(
-                self.card_width,
-                desired_screen_h,
-                max_total_h=self.card.max_height,
-            )
-            screen_h = geo.screen_h
+        # Pass 1: Measure full content without scrollbar
+        self.content_width = max(120, self.client_w - 2 * self.padding)
+        body_h_no_scroll = self._measure_client_body(measure_draw)
+
+        scrollable = body_h_no_scroll > max_viewport_h
+        if scrollable:
+            viewport_w = max(140, self.client_w - self.scrollbar_w)
+            self.content_width = max(120, viewport_w - 2 * self.padding)
+            full_content_h = self._measure_client_body(measure_draw)
+            win_h = max_win_h
+            viewport_h = max_viewport_h
+            win_y = self.desktop_pad_top
         else:
-            screen_h = desired_screen_h
-            if self.card.max_height is not None:
-                screen_h = min(max(screen_h, 120), self.card.max_height)
-            geo = compute_crt_geometry(self.card_width, screen_h)
+            viewport_w = self.client_w
+            full_content_h = body_h_no_scroll
+            desired_win_h = chrome_v + full_content_h
+            # Floating natural XP window size for compact cards so Bliss desktop breathes around it
+            min_floating_h = min(max_win_h, 220)
+            win_h = min(max_win_h, max(desired_win_h, min_floating_h))
+            viewport_h = max(48, win_h - chrome_v)
+            # Gently float in upper-middle of Bliss desktop
+            extra_space = max(0, avail_desktop_h - win_h)
+            win_y = self.desktop_pad_top + min(56, extra_space // 3)
 
-        # Fit window cleanly above taskbar inside actual screen height
-        max_win_h = max(80, screen_h - self.desktop_pad_top - self.desktop_pad_bot - self.taskbar_h)
-        win_h = min(desired_win_h, max_win_h)
-        # Keep window vertically balanced on desktop
-        win_x = self.desktop_pad_x
-        win_y = self.desktop_pad_top
+        win_x = self.desktop_pad_left
+        max_scroll = max(0, full_content_h - viewport_h)
+        visible_ratio = min(1.0, viewport_h / max(1, full_content_h))
 
-        # Pass 2: Render Bliss Desktop + Windows XP Window + Taskbar onto screen canvas
-        screen_img = draw_bliss_desktop(self.screen_w, screen_h)
-        draw = ImageDraw.Draw(screen_img)
+        # Pre-render static Bliss desktop + desktop icons + XP window outer chrome + status bar ONCE
+        base_img = draw_bliss_desktop(self.screen_w, self.screen_h)
+        draw = ImageDraw.Draw(base_img)
+
+        if self.show_desktop_icons:
+            draw_xp_desktop_icons(
+                draw,
+                screen_h=self.screen_h,
+                taskbar_h=self.taskbar_h,
+                font_label=self.font_desktop_icon,
+                col_cx=36,
+            )
 
         badge_text = self.card.badge.text if self.card.badge else None
         icon_kind = infer_program_icon_kind(self.card.title, badge_text)
 
         client_x, body_y, client_w, avail_body_h = draw_xp_window_frame(
-            screen_img,
+            base_img,
             draw,
             self.palette,
             win_x=win_x,
@@ -633,20 +714,10 @@ class CardRenderer:
             titlebar_h=self.titlebar_h,
             menubar_h=self.menubar_h,
             border_w=self.win_border,
-            show_menubar=(win_h >= 140),
+            show_menubar=show_menubar,
         )
 
-        # Render interior content onto a clipped client-area canvas so max_height never overflows status bar/frame
-        inner_h = max(1, avail_body_h - status_h)
-        body_canvas = Image.new("RGB", (client_w, max(inner_h, client_body_h)), color=self.palette.client_bg)
-        body_draw = ImageDraw.Draw(body_canvas)
-        self._draw_client_body(body_draw, body_canvas, client_w)
-
-        if body_canvas.height > inner_h:
-            body_canvas = body_canvas.crop((0, 0, client_w, inner_h))
-        screen_img.paste(body_canvas, (client_x, body_y))
-
-        # Draw XP Status Bar at bottom of window (always clean, never clipped by body)
+        # Draw static XP Status Bar at bottom of window
         if has_footer and avail_body_h >= status_h + 12:
             sb_y = win_y + win_h - self.win_border - status_h
             draw_xp_status_bar(
@@ -659,22 +730,143 @@ class CardRenderer:
                 self.card.footer or "",
                 self.font_small,
             )
+            viewport_h = max(40, sb_y - body_y)
+        else:
+            viewport_h = max(40, avail_body_h)
 
-        # Draw iconic XP Luna Taskbar along bottom of CRT screen
+        max_scroll = max(0, full_content_h - viewport_h)
+        scrollable = max_scroll > 0
+        visible_ratio = min(1.0, viewport_h / max(1, full_content_h))
+        scrollbar_x = client_x + viewport_w
+
+        return DesktopScene(
+            geo=self.geo,
+            crt_enabled=self.crt_enabled,
+            screen_w=self.screen_w,
+            screen_h=self.screen_h,
+            win_x=win_x,
+            win_y=win_y,
+            win_w=self.win_w,
+            win_h=win_h,
+            client_x=client_x,
+            body_y=body_y,
+            client_w=client_w,
+            viewport_w=viewport_w,
+            viewport_h=viewport_h,
+            scrollable=scrollable,
+            scrollbar_x=scrollbar_x,
+            scrollbar_w=self.scrollbar_w if scrollable else 0,
+            full_content_h=full_content_h,
+            max_scroll=max_scroll,
+            visible_ratio=visible_ratio,
+            gallery_count=self._detect_gallery_count(),
+            has_code_block=self._detect_has_code_block(),
+            icon_kind=icon_kind,
+            taskbar_h=self.taskbar_h,
+            base_desktop_img=base_img,
+        )
+
+    def render_body_canvas(
+        self,
+        scene: DesktopScene,
+        *,
+        photo_index: int = 0,
+        hover_target: str | None = None,
+        pressed_target: str | None = None,
+        cmd_cursor_on: bool = False,
+    ) -> tuple[Image.Image, dict[str, tuple[int, int, int, int]]]:
+        """Render the full scrollable interior content canvas for the given gallery/cursor state."""
+        self.content_width = max(120, scene.viewport_w - 2 * self.padding)
+        self._active_photo_index = max(0, int(photo_index))
+        self._gallery_hover_target = hover_target
+        self._gallery_pressed_target = pressed_target
+        self._gallery_toolbar_rects = {}
+        self._cmd_cursor_on = cmd_cursor_on
+
+        canvas_h = max(scene.viewport_h, scene.full_content_h)
+        body_canvas = Image.new("RGB", (scene.viewport_w, canvas_h), color=self.palette.client_bg)
+        body_draw = ImageDraw.Draw(body_canvas)
+        self._draw_client_body(body_draw, body_canvas, scene.viewport_w)
+        return body_canvas, dict(self._gallery_toolbar_rects)
+
+    def compose_desktop_frame(
+        self,
+        scene: DesktopScene,
+        body_canvas: Image.Image,
+        *,
+        scroll_y: int = 0,
+        scrollbar_hover: bool = False,
+        scrollbar_pressed: bool = False,
+        cursor_pos: tuple[int, int] | None = None,
+        cursor_kind: str = "arrow",
+        net_rx: bool = True,
+        net_tx: bool = True,
+    ) -> tuple[Image.Image, tuple[int, int, int, int] | None]:
+        """Compose a single 4:3 Windows XP desktop screen frame (before CRT bezel)."""
+        screen_img = scene.base_desktop_img.copy()
+        draw = ImageDraw.Draw(screen_img)
+
+        clamped_scroll = max(0, min(scene.max_scroll, int(scroll_y)))
+        view_crop = body_canvas.crop(
+            (0, clamped_scroll, scene.viewport_w, clamped_scroll + scene.viewport_h)
+        )
+        screen_img.paste(view_crop, (scene.client_x, scene.body_y))
+
+        thumb_rect: tuple[int, int, int, int] | None = None
+        if scene.scrollable:
+            scroll_frac = clamped_scroll / max(1, scene.max_scroll)
+            thumb_rect = draw_xp_scrollbar(
+                screen_img,
+                draw,
+                self.palette,
+                x=scene.scrollbar_x,
+                y=scene.body_y,
+                height=scene.viewport_h,
+                scroll_frac=scroll_frac,
+                visible_ratio=scene.visible_ratio,
+                hovered=scrollbar_hover,
+                pressed=scrollbar_pressed,
+                bar_w=self.scrollbar_w,
+            )
+
         draw_xp_taskbar(
             screen_img,
             draw,
             self.palette,
             window_title=self.card.title,
-            icon_kind=icon_kind,
+            icon_kind=scene.icon_kind,
             font_start=self.font_start,
             font_tab=self.font_taskbar,
             font_clock=self.font_small,
-            taskbar_h=self.taskbar_h,
+            taskbar_h=scene.taskbar_h,
+            net_rx=net_rx,
+            net_tx=net_tx,
         )
 
-        # Pass 3: Composite into the parametric SVG CRT Monitor Bezel with glass effects
-        final_img = composite_into_crt(screen_img, geo) if self.crt_enabled else screen_img
+        if cursor_pos is not None:
+            draw_xp_cursor(screen_img, cursor_pos[0], cursor_pos[1], kind=cursor_kind)
+
+        return screen_img, thumb_rect
+
+    def render(self) -> bytes:
+        """Render a static crisp 4:3 Windows XP CRT desktop PNG (first frame)."""
+        scene = self.build_scene()
+        body_canvas, _ = self.render_body_canvas(scene, photo_index=0, cmd_cursor_on=True)
+
+        # Place classic XP mouse cursor naturally on the window
+        rest_cursor = (
+            scene.win_x + int(scene.win_w * 0.78),
+            scene.win_y + min(scene.win_h - 32, max(64, int(scene.win_h * 0.34))),
+        )
+        screen_img, _ = self.compose_desktop_frame(
+            scene,
+            body_canvas,
+            scroll_y=0,
+            cursor_pos=rest_cursor,
+            cursor_kind="arrow",
+        )
+
+        final_img = composite_into_crt(screen_img, scene.geo) if scene.crt_enabled else screen_img
 
         output = BytesIO()
         final_img.save(output, format="PNG", optimize=True)
@@ -903,6 +1095,17 @@ class CardRenderer:
         images = list(element.images or [])[:4]
         if not images:
             base_h = 0
+        elif len(images) >= 2:
+            # Windows Picture & Fax Viewer single-photo gallery stage + toolbar
+            stage_max_h = min(212, element.max_cell_height or 212)
+            # Use max display height across all gallery images so layout never jumps between clicks!
+            max_disp_h = 150
+            for raw in images:
+                sz = _probe_image_size(raw)
+                if sz is not None:
+                    _, dh = _compute_image_display_size(sz[0], sz[1], self.content_width - 4, stage_max_h)
+                    max_disp_h = max(max_disp_h, dh)
+            base_h = (max_disp_h + 4) + 28  # recessed photo matte + Picture & Fax Viewer toolbar
         else:
             sizes = [_probe_image_size(b) for b in images]
             _cells, total_h = _compute_image_grid_layout(
@@ -1250,10 +1453,21 @@ class CardRenderer:
         )
 
         curr_y = y + 9
+        last_line_end_x = x + 12
+        last_line_y = curr_y
         for line in lines:
             fitted_line = _fit_text(draw, line, self.font_mono, max_code_w, overflow=element.overflow)
-            _draw_text_ink(draw, x + 12, curr_y, fitted_line, self.font_mono, self.theme.code_fg)
+            lw_line, _ = _draw_text_ink(draw, x + 12, curr_y, fitted_line, self.font_mono, self.theme.code_fg)
+            last_line_end_x = x + 12 + lw_line + 3
+            last_line_y = curr_y
             curr_y += line_h
+
+        # Classic blinking DOS/cmd underscore cursor on last line
+        if self._cmd_cursor_on and hidden_lines == 0 and last_line_end_x + 8 < x + self.content_width - 8:
+            draw.rectangle(
+                [(last_line_end_x, last_line_y + line_h - 6), (last_line_end_x + 7, last_line_y + line_h - 4)],
+                fill="#e2e2e2",
+            )
 
         if hidden_lines > 0:
             overflow_text = f"… (+{hidden_lines} riviä)"
@@ -1835,30 +2049,98 @@ class CardRenderer:
                     y += adv
             return y
 
-        sizes = [_probe_image_size(b) for b in images]
-        cells, total_h = _compute_image_grid_layout(
-            sizes, self.content_width, element.gap, element.max_cell_height
-        )
         labels = list(element.labels or [])
 
-        for idx, (disp_w, disp_h, x_rel, y_rel) in enumerate(cells):
-            abs_x, abs_y = x + x_rel, y + y_rel
-            ok = self._paste_cell_image(img, images[idx], abs_x, abs_y, disp_w, disp_h)
-            if not ok:
-                draw_xp_sunken_panel(draw, abs_x, abs_y, disp_w, disp_h, fill="#f7f5ee", border=self.palette.border_steel)
-                _draw_text_vcenter(
-                    draw, abs_x + 8, abs_y, disp_h, "Kuvaa ei voitu näyttää", self.font_small, self.theme.text_muted
-                )
-            else:
-                draw.rectangle(
-                    [(abs_x, abs_y), (abs_x + disp_w - 1, abs_y + disp_h - 1)],
-                    outline=self.palette.border_steel,
-                    width=1,
-                )
-            if idx < len(labels) and labels[idx]:
-                self._draw_grid_label(draw, abs_x, abs_y, labels[idx])
+        # Multi-photo gallery -> authentic Windows Picture & Fax Viewer interactive stage!
+        if len(images) >= 2:
+            stage_max_h = min(212, element.max_cell_height or 212)
+            stage_h = 150
+            for raw in images:
+                sz = _probe_image_size(raw)
+                if sz is not None:
+                    _, dh = _compute_image_display_size(sz[0], sz[1], self.content_width - 4, stage_max_h)
+                    stage_h = max(stage_h, dh)
+            frame_h = stage_h + 4
+            active_idx = self._active_photo_index % len(images)
 
-        y += total_h
+            # Recessed Windows Picture & Fax Viewer matte + crisp inner photo border
+            draw.rectangle(
+                [(x, y), (x + self.content_width - 1, y + frame_h - 1)],
+                fill="#eef2f8",
+                outline=self.palette.border_steel,
+                width=1,
+            )
+            sz = _probe_image_size(images[active_idx])
+            if sz is not None:
+                disp_w, disp_h = _compute_image_display_size(
+                    sz[0], sz[1], self.content_width - 4, stage_h
+                )
+                px = x + (self.content_width - disp_w) // 2
+                py = y + (frame_h - disp_h) // 2
+                ok = self._paste_cell_image(img, images[active_idx], px, py, disp_w, disp_h)
+                if ok:
+                    draw.rectangle(
+                        [(px - 1, py - 1), (px + disp_w, py + disp_h)],
+                        outline="#7f9db9",
+                        width=1,
+                    )
+                else:
+                    _draw_text_vcenter(
+                        draw, x + 12, y, frame_h, "Kuvaa ei voitu näyttää", self.font_small, self.theme.text_muted
+                    )
+            else:
+                _draw_text_vcenter(
+                    draw, x + 12, y, frame_h, "Kuvaa ei voitu näyttää", self.font_small, self.theme.text_muted
+                )
+
+            # Camera angle badge in top-left corner of viewer
+            angle_lbl = (
+                f"Kulma {labels[active_idx]}"
+                if active_idx < len(labels) and labels[active_idx]
+                else f"Kuva {active_idx + 1}"
+            )
+            self._draw_grid_label(draw, x + 2, y + 2, angle_lbl)
+
+            # Windows Picture & Fax Viewer toolbar directly beneath photo
+            toolbar_y = y + frame_h
+            toolbar_h = 28
+            self._gallery_toolbar_rects = draw_xp_photo_viewer_toolbar(
+                img,
+                draw,
+                x=x,
+                y=toolbar_y,
+                w=self.content_width,
+                h=toolbar_h,
+                active_index=active_idx,
+                total_count=len(images),
+                font_small=self.font_small,
+                font_bold=self.font_small_bold,
+                hover_target=self._gallery_hover_target,
+                pressed_target=self._gallery_pressed_target,
+            )
+            y = toolbar_y + toolbar_h
+        else:
+            sizes = [_probe_image_size(b) for b in images]
+            cells, total_h = _compute_image_grid_layout(
+                sizes, self.content_width, element.gap, element.max_cell_height
+            )
+            for idx, (disp_w, disp_h, x_rel, y_rel) in enumerate(cells):
+                abs_x, abs_y = x + x_rel, y + y_rel
+                ok = self._paste_cell_image(img, images[idx], abs_x, abs_y, disp_w, disp_h)
+                if not ok:
+                    draw_xp_sunken_panel(draw, abs_x, abs_y, disp_w, disp_h, fill="#f7f5ee", border=self.palette.border_steel)
+                    _draw_text_vcenter(
+                        draw, abs_x + 8, abs_y, disp_h, "Kuvaa ei voitu näyttää", self.font_small, self.theme.text_muted
+                    )
+                else:
+                    draw.rectangle(
+                        [(abs_x, abs_y), (abs_x + disp_w - 1, abs_y + disp_h - 1)],
+                        outline=self.palette.border_steel,
+                        width=1,
+                    )
+                if idx < len(labels) and labels[idx]:
+                    self._draw_grid_label(draw, abs_x, abs_y, labels[idx])
+            y += total_h
 
         if element.caption:
             cap_lines = _wrap_text(draw, element.caption, self.font_small, self.content_width)
