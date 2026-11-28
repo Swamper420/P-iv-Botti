@@ -16,6 +16,13 @@ from bot.rendering.crt_monitor import (
     composite_into_crt,
     compute_crt_4_3_geometry,
 )
+from bot.rendering.desktop_state import (
+    DesktopState,
+    DesktopWindowState,
+    build_window_state_from_card,
+    plan_desktop_transition,
+    resolve_app_id,
+)
 from bot.rendering.icons import draw_icon, sanitize_for_pil
 from bot.rendering.models import (
     XP_THEME,
@@ -55,7 +62,9 @@ from bot.rendering.xp_chrome import (
     draw_xp_sunken_panel,
     draw_xp_taskbar,
     draw_xp_window_frame,
+    draw_xp_window_zoom_outline,
     get_xp_palette,
+    get_xp_window_close_rect,
     infer_program_icon_kind,
     paste_vertical_gradient,
 )
@@ -564,14 +573,28 @@ class DesktopScene:
     waifu_anchor_x: int
     waifu_height: int
     base_desktop_img: Image.Image
+    empty_desktop_img: Image.Image
+    app_id: str
+    icon_rects: dict[str, tuple[int, int, int, int]]
+    background_windows: tuple[DesktopWindowState, ...]
+    window_to_close: DesktopWindowState | None
+    initial_waifu_x: int
+    active_close_rect: tuple[int, int, int, int]
 
 
 class CardRenderer:
     """Renders a Card as a real 4:3 Windows XP Luna desktop inside a CRT monitor."""
 
-    def __init__(self, card: Card, theme: Theme = XP_THEME) -> None:
+    def __init__(
+        self,
+        card: Card,
+        theme: Theme = XP_THEME,
+        *,
+        desktop_state: DesktopState | None = None,
+    ) -> None:
         self.card = card
         self.theme = theme
+        self.desktop_state = desktop_state
         self.palette = get_xp_palette(theme.xp_style)
 
         # Strict 4:3 CRT monitor geometry always!
@@ -636,7 +659,26 @@ class CardRenderer:
         self.desktop_pad_top = (14 if is_hd else 12) if self.screen_h >= 360 else 6
         self.desktop_pad_bot = (12 if is_hd else 10) if self.screen_h >= 360 else 6
 
-        self.win_w = max(200, self.screen_w - self.desktop_pad_left - self.desktop_pad_right)
+        badge_text = self.card.badge.text if self.card.badge else None
+        self._icon_kind = infer_program_icon_kind(self.card.title, badge_text)
+        self.app_id = resolve_app_id(self._icon_kind)
+        bg_wins, win_to_close, should_cascade = plan_desktop_transition(
+            self.desktop_state, self.app_id
+        )
+        self.background_windows: tuple[DesktopWindowState, ...] = tuple(bg_wins)
+        self.window_to_close: DesktopWindowState | None = win_to_close
+        self.should_cascade: bool = should_cascade
+
+        base_win_w = max(200, self.screen_w - self.desktop_pad_left - self.desktop_pad_right)
+        if self.should_cascade and base_win_w >= 260:
+            self.cascade_dx = 22
+            self.cascade_dy = 20
+            self.win_w = max(200, base_win_w - 18)
+        else:
+            self.cascade_dx = 0
+            self.cascade_dy = 0
+            self.win_w = base_win_w
+
         self.client_w = self.win_w - 2 * self.win_border
         self.padding = max(10, min(16, theme.padding))
         self.content_width = max(120, self.client_w - 2 * self.padding)
@@ -682,40 +724,46 @@ class CardRenderer:
             viewport_w = max(140, self.client_w - self.scrollbar_w)
             self.content_width = max(120, viewport_w - 2 * self.padding)
             full_content_h = self._measure_client_body(measure_draw)
-            win_h = max_win_h
-            viewport_h = max_viewport_h
-            win_y = self.desktop_pad_top
+            win_h = max(120, max_win_h - self.cascade_dy)
+            viewport_h = max(48, win_h - chrome_v)
+            win_y = self.desktop_pad_top + self.cascade_dy
         else:
             viewport_w = self.client_w
             full_content_h = body_h_no_scroll
             desired_win_h = chrome_v + full_content_h
             # Floating natural XP window size for compact cards so Bliss desktop breathes around it
             min_floating_h = min(max_win_h, 220)
-            win_h = min(max_win_h, max(desired_win_h, min_floating_h))
+            win_h = min(max(120, max_win_h - self.cascade_dy), max(desired_win_h, min_floating_h))
             viewport_h = max(48, win_h - chrome_v)
-            # Gently float in upper-middle of Bliss desktop
-            extra_space = max(0, avail_desktop_h - win_h)
-            win_y = self.desktop_pad_top + min(56, extra_space // 3)
+            # Gently float in upper-middle of Bliss desktop (cascaded if a background window is open)
+            extra_space = max(0, avail_desktop_h - win_h - self.cascade_dy)
+            win_y = self.desktop_pad_top + self.cascade_dy + min(56, extra_space // 3)
 
-        win_x = self.desktop_pad_left
+        win_x = self.desktop_pad_left + self.cascade_dx
         max_scroll = max(0, full_content_h - viewport_h)
         visible_ratio = min(1.0, viewport_h / max(1, full_content_h))
 
-        # Pre-render static Bliss desktop + desktop icons + XP window outer chrome + status bar ONCE
-        base_img = draw_bliss_desktop(self.screen_w, self.screen_h)
-        draw = ImageDraw.Draw(base_img)
-
+        # Pre-render empty Bliss desktop + desktop icons ONCE (used during close/launch transitions)
+        empty_img = draw_bliss_desktop(self.screen_w, self.screen_h)
+        empty_draw = ImageDraw.Draw(empty_img)
+        icon_rects: dict[str, tuple[int, int, int, int]] = {}
         if self.show_desktop_icons:
-            draw_xp_desktop_icons(
-                draw,
+            icon_rects = draw_xp_desktop_icons(
+                empty_draw,
                 screen_h=self.screen_h,
                 taskbar_h=self.taskbar_h,
                 font_label=self.font_desktop_icon,
                 col_cx=self.desktop_icon_cx,
             )
 
-        badge_text = self.card.badge.text if self.card.badge else None
-        icon_kind = infer_program_icon_kind(self.card.title, badge_text)
+        base_img = empty_img.copy()
+        draw = ImageDraw.Draw(base_img)
+
+        # Render any persistent background windows underneath the active window (inactive Luna chrome)
+        for bg_win in self.background_windows:
+            self._draw_snapshot_window(base_img, draw, bg_win, active=False)
+
+        icon_kind = self._icon_kind
 
         client_x, body_y, client_w, avail_body_h = draw_xp_window_frame(
             base_img,
@@ -733,6 +781,7 @@ class CardRenderer:
             menubar_h=self.menubar_h,
             border_w=self.win_border,
             show_menubar=show_menubar,
+            active=True,
         )
 
         # Draw static XP Status Bar at bottom of window
@@ -756,6 +805,14 @@ class CardRenderer:
         scrollable = max_scroll > 0
         visible_ratio = min(1.0, viewport_h / max(1, full_content_h))
         scrollbar_x = client_x + viewport_w
+
+        init_wx = self.waifu_anchor_x
+        if self.desktop_state is not None and self.desktop_state.waifu_x is not None:
+            init_wx = max(80, min(self.screen_w - 48, int(self.desktop_state.waifu_x)))
+
+        active_close_rect = get_xp_window_close_rect(
+            win_x, win_y, self.win_w, titlebar_h=self.titlebar_h, border_w=self.win_border
+        )
 
         return DesktopScene(
             geo=self.geo,
@@ -785,7 +842,93 @@ class CardRenderer:
             waifu_anchor_x=self.waifu_anchor_x,
             waifu_height=self.waifu_height,
             base_desktop_img=base_img,
+            empty_desktop_img=empty_img,
+            app_id=self.app_id,
+            icon_rects=icon_rects,
+            background_windows=self.background_windows,
+            window_to_close=self.window_to_close,
+            initial_waifu_x=init_wx,
+            active_close_rect=active_close_rect,
         )
+
+    def _draw_snapshot_window(
+        self,
+        img: Image.Image,
+        draw: ImageDraw.ImageDraw,
+        win_state: DesktopWindowState,
+        *,
+        active: bool = False,
+        close_hovered: bool = False,
+        close_pressed: bool = False,
+    ) -> None:
+        """Render a persisted DesktopWindowState on the desktop with its real summary content."""
+        max_w = max(180, self.screen_w - 20)
+        wx = max(6, min(self.screen_w - 180, int(win_state.win_x)))
+        wy = max(6, min(self.screen_h - self.taskbar_h - 80, int(win_state.win_y)))
+        ww = min(max_w, max(180, int(win_state.win_w)))
+        wh = min(self.screen_h - self.taskbar_h - wy - 4, max(90, int(win_state.win_h)))
+
+        show_menubar = wh >= 140
+        client_x, body_y, client_w, avail_h = draw_xp_window_frame(
+            img,
+            draw,
+            self.palette,
+            win_x=wx,
+            win_y=wy,
+            win_w=ww,
+            win_h=wh,
+            title=win_state.title,
+            icon_kind=win_state.icon_kind,
+            font_title=self.font_title,
+            font_menu=self.font_menu,
+            titlebar_h=self.titlebar_h,
+            menubar_h=self.menubar_h,
+            border_w=self.win_border,
+            show_menubar=show_menubar,
+            active=active,
+            close_hovered=close_hovered,
+            close_pressed=close_pressed,
+        )
+
+        body_limit_y = body_y + avail_h
+        if win_state.footer and avail_h >= self.statusbar_h + 12:
+            sb_y = wy + wh - self.win_border - self.statusbar_h
+            draw_xp_status_bar(
+                draw,
+                self.palette,
+                client_x,
+                sb_y,
+                client_w,
+                self.statusbar_h,
+                win_state.footer,
+                self.font_small,
+            )
+            body_limit_y = sb_y
+
+        # Draw compact summary snapshot inside client area
+        pad = 12
+        cy = body_y + 10
+        cx = client_x + pad
+        cw = max(60, client_w - pad * 2)
+
+        if win_state.subtitle and cy + 20 < body_limit_y:
+            sub_txt = _fit_text(draw, win_state.subtitle, self.font_subtitle, cw)
+            _draw_text_ink(draw, cx, cy, sub_txt, self.font_subtitle, self.palette.section_title)
+            cy += 20
+
+        if win_state.summary_lines and cy + 24 < body_limit_y:
+            box_h = min(body_limit_y - cy - 8, len(win_state.summary_lines) * 18 + 14)
+            if box_h >= 24:
+                draw_xp_sunken_panel(
+                    draw, cx, cy, cw, box_h, fill=self.palette.surface_white
+                )
+                ly = cy + 7
+                for raw_line in win_state.summary_lines:
+                    if ly + 14 > cy + box_h - 4:
+                        break
+                    shown = _fit_text(draw, raw_line, self.font_small, cw - 16)
+                    _draw_text_ink(draw, cx + 8, ly, shown, self.font_small, self.theme.text_primary)
+                    ly += 17
 
     def render_body_canvas(
         self,
@@ -810,6 +953,25 @@ class CardRenderer:
         self._draw_client_body(body_draw, body_canvas, scene.viewport_w)
         return body_canvas, dict(self._gallery_toolbar_rects)
 
+    def build_next_desktop_state(self, scene: DesktopScene, final_waifu_x: int | None = None) -> DesktopState:
+        """Build the updated persistent DesktopState after this command's window is open."""
+        new_win = build_window_state_from_card(
+            self.card,
+            app_id=scene.app_id,
+            icon_kind=scene.icon_kind,
+            win_x=scene.win_x,
+            win_y=scene.win_y,
+            win_w=scene.win_w,
+            win_h=scene.win_h,
+        )
+        next_wins = list(scene.background_windows) + [new_win]
+        prev_counter = self.desktop_state.action_counter if self.desktop_state else 0
+        return DesktopState(
+            open_windows=next_wins,
+            waifu_x=final_waifu_x if final_waifu_x is not None else scene.waifu_anchor_x,
+            action_counter=prev_counter + 1,
+        )
+
     def compose_desktop_frame(
         self,
         scene: DesktopScene,
@@ -826,48 +988,116 @@ class CardRenderer:
         waifu_bob_y: int = 0,
         waifu_lean_x: int = 0,
         waifu_speech: str | None = None,
+        waifu_x: int | None = None,
+        waifu_facing: str = "left",
+        waifu_tilt_deg: float = 0.0,
+        show_active_window: bool = True,
+        closing_window_visible: bool = False,
+        closing_window_active: bool = True,
+        close_hovered: bool = False,
+        close_pressed: bool = False,
+        selected_icon_id: str | None = None,
+        zoom_rect: tuple[int, int, int, int] | None = None,
     ) -> tuple[Image.Image, tuple[int, int, int, int] | None]:
         """Compose a single 4:3 Windows XP desktop screen frame (before CRT bezel)."""
-        screen_img = scene.base_desktop_img.copy()
-        draw = ImageDraw.Draw(screen_img)
-
-        clamped_scroll = max(0, min(scene.max_scroll, int(scroll_y)))
-        view_crop = body_canvas.crop(
-            (0, clamped_scroll, scene.viewport_w, clamped_scroll + scene.viewport_h)
-        )
-        screen_img.paste(view_crop, (scene.client_x, scene.body_y))
-
         thumb_rect: tuple[int, int, int, int] | None = None
-        if scene.scrollable:
-            scroll_frac = clamped_scroll / max(1, scene.max_scroll)
-            thumb_rect = draw_xp_scrollbar(
-                screen_img,
-                draw,
-                self.palette,
-                x=scene.scrollbar_x,
-                y=scene.body_y,
-                height=scene.viewport_h,
-                scroll_frac=scroll_frac,
-                visible_ratio=scene.visible_ratio,
-                hovered=scrollbar_hover,
-                pressed=scrollbar_pressed,
-                bar_w=self.scrollbar_w,
+
+        if show_active_window:
+            screen_img = scene.base_desktop_img.copy()
+            draw = ImageDraw.Draw(screen_img)
+
+            if selected_icon_id and self.show_desktop_icons:
+                draw_xp_desktop_icons(
+                    draw,
+                    screen_h=scene.screen_h,
+                    taskbar_h=scene.taskbar_h,
+                    font_label=self.font_desktop_icon,
+                    col_cx=self.desktop_icon_cx,
+                    selected_id=selected_icon_id,
+                )
+
+            clamped_scroll = max(0, min(scene.max_scroll, int(scroll_y)))
+            view_crop = body_canvas.crop(
+                (0, clamped_scroll, scene.viewport_w, clamped_scroll + scene.viewport_h)
             )
+            screen_img.paste(view_crop, (scene.client_x, scene.body_y))
+
+            if scene.scrollable:
+                scroll_frac = clamped_scroll / max(1, scene.max_scroll)
+                thumb_rect = draw_xp_scrollbar(
+                    screen_img,
+                    draw,
+                    self.palette,
+                    x=scene.scrollbar_x,
+                    y=scene.body_y,
+                    height=scene.viewport_h,
+                    scroll_frac=scroll_frac,
+                    visible_ratio=scene.visible_ratio,
+                    hovered=scrollbar_hover,
+                    pressed=scrollbar_pressed,
+                    bar_w=self.scrollbar_w,
+                )
+        else:
+            screen_img = scene.empty_desktop_img.copy()
+            draw = ImageDraw.Draw(screen_img)
+
+            if selected_icon_id and self.show_desktop_icons:
+                draw_xp_desktop_icons(
+                    draw,
+                    screen_h=scene.screen_h,
+                    taskbar_h=scene.taskbar_h,
+                    font_label=self.font_desktop_icon,
+                    col_cx=self.desktop_icon_cx,
+                    selected_id=selected_icon_id,
+                )
+
+            n_bg = len(scene.background_windows)
+            for idx, bg_win in enumerate(scene.background_windows):
+                is_bg_active = (not closing_window_visible) and (idx == n_bg - 1) and (zoom_rect is None)
+                self._draw_snapshot_window(screen_img, draw, bg_win, active=is_bg_active)
+
+            if closing_window_visible and scene.window_to_close is not None:
+                self._draw_snapshot_window(
+                    screen_img,
+                    draw,
+                    scene.window_to_close,
+                    active=closing_window_active,
+                    close_hovered=close_hovered,
+                    close_pressed=close_pressed,
+                )
+
+            if zoom_rect is not None:
+                draw_xp_window_zoom_outline(draw, zoom_rect, titlebar_h=min(24, self.titlebar_h))
 
         # Draw Windows XP anime desktop waifu standing flush on top of the taskbar!
         if scene.show_waifu:
+            eff_waifu_x = waifu_x if waifu_x is not None else scene.waifu_anchor_x
             draw_desktop_waifu(
                 screen_img,
                 pose=waifu_pose,
-                anchor_x=scene.waifu_anchor_x,
+                anchor_x=eff_waifu_x,
                 bottom_y=scene.screen_h - scene.taskbar_h,
                 target_h=scene.waifu_height,
                 bob_y=waifu_bob_y,
                 lean_x=waifu_lean_x,
+                facing=waifu_facing,
+                tilt_deg=waifu_tilt_deg,
                 speech=waifu_speech,
                 font_speech=self.font_small_bold,
             )
             draw = ImageDraw.Draw(screen_img)
+
+        taskbar_wins: list[tuple[str, str, bool]] = []
+        n_bg = len(scene.background_windows)
+        for idx, bg_win in enumerate(scene.background_windows):
+            is_bg_tab_active = (not show_active_window) and (not closing_window_visible) and (idx == n_bg - 1)
+            taskbar_wins.append((bg_win.title, bg_win.icon_kind, is_bg_tab_active))
+        if not show_active_window and closing_window_visible and scene.window_to_close is not None:
+            taskbar_wins.append(
+                (scene.window_to_close.title, scene.window_to_close.icon_kind, closing_window_active)
+            )
+        if show_active_window:
+            taskbar_wins.append((self.card.title, scene.icon_kind, True))
 
         draw_xp_taskbar(
             screen_img,
@@ -881,6 +1111,7 @@ class CardRenderer:
             taskbar_h=scene.taskbar_h,
             net_rx=net_rx,
             net_tx=net_tx,
+            windows=taskbar_wins,
         )
 
         if cursor_pos is not None:

@@ -835,6 +835,7 @@ def extract_sound_events(
     last_balloon_t = -1.0
     last_scroll_tick_t = -1.0
     last_hdd_scroll_t = -1.0
+    last_step_t = -1.0
     gallery_click_idx = 0
     scroll_voice_idx = 0
     point_voice_idx = 0
@@ -890,6 +891,29 @@ def extract_sound_events(
                 )
             glide_start_t = None
             glide_dist = 0.0
+
+        # --- Close old window [X] click & desktop icon double-click launch ---
+        if getattr(kf, "close_pressed", False) and (prev is None or not getattr(prev, "close_pressed", False)):
+            events.append(SoundEvent(time_s=t, kind="mouse_down", pan=pan_cur, gain=0.22))
+            events.append(SoundEvent(time_s=t + 0.015, kind="xp_nav_click", pan=pan_cur, gain=0.20))
+
+        if getattr(kf, "selected_icon_id", None) and (
+            prev is None or getattr(prev, "selected_icon_id", None) != getattr(kf, "selected_icon_id", None)
+        ):
+            events.append(SoundEvent(time_s=t, kind="mouse_down", pan=pan_cur, gain=0.22))
+            events.append(SoundEvent(time_s=t + 0.055, kind="mouse_up", pan=pan_cur, gain=0.14))
+            events.append(SoundEvent(time_s=t + 0.11, kind="mouse_down", pan=pan_cur, gain=0.24))
+            events.append(SoundEvent(time_s=t + 0.125, kind="xp_nav_click", pan=pan_cur, gain=0.22))
+            events.append(SoundEvent(time_s=t + 0.14, kind="hdd_seek", pan=-0.20, gain=0.09, duration_s=0.18))
+
+        # --- Soft waifu footstep taps while walking across the desktop ---
+        cur_wx = getattr(kf, "waifu_x", None)
+        prev_wx = getattr(prev, "waifu_x", None) if prev is not None else None
+        if cur_wx is not None and prev_wx is not None and abs(cur_wx - prev_wx) >= 14:
+            if (t - last_step_t) >= 0.16:
+                w_pan = _screen_x_to_pan((cur_wx, 0), screen_w)
+                events.append(SoundEvent(time_s=t, kind="scroll_tick", pan=w_pan, gain=0.055, pitch=1.35))
+                last_step_t = t
 
         # --- Picture & Fax Viewer click + cute anime reaction ("Hai~!", "Nyaa~!", "OwO?!") ---
         if kf.gallery_pressed and (prev is None or prev.gallery_pressed != kf.gallery_pressed):

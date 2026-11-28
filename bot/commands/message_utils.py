@@ -8,6 +8,7 @@ from pathlib import Path
 from telegram import InputFile, Update
 
 from bot.rendering.animator import render_card_gif, render_card_video
+from bot.rendering.desktop_state import load_desktop_state, save_desktop_state
 from bot.rendering.engine import render_card
 from bot.rendering.models import XP_THEME, Card, Theme
 
@@ -163,8 +164,19 @@ async def reply_with_card(
         return
 
     if fmt == "mp4":
+        chat_id = str(update.effective_chat.id) if update.effective_chat is not None else "default"
+        desktop_state = await asyncio.to_thread(load_desktop_state, chat_id)
         try:
-            rendered = await asyncio.to_thread(render_card_video, card, effective_theme)
+            rendered = await asyncio.to_thread(
+                render_card_video,
+                card,
+                effective_theme,
+                desktop_state=desktop_state,
+            )
+            if rendered.next_desktop_state is not None:
+                await asyncio.to_thread(
+                    save_desktop_state, chat_id, rendered.next_desktop_state
+                )
             await reply_with_image(
                 update=update,
                 image=rendered.data,

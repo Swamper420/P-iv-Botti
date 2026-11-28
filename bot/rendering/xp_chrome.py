@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 import functools
+from typing import Sequence
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -478,7 +479,50 @@ def _draw_desktop_icon_glyph(draw: ImageDraw.ImageDraw, kind: str, cx: int, top_
         draw.rectangle([(x + 11, y + 14), (x + 17, y + 19)], outline="#16a34a", width=2)
         return
 
-    # "bot": P-iv-Botti XP desktop shortcut icon
+    if kind == "weather":
+        # Sunny-cloud XP weather station app icon
+        draw.ellipse([(x + 11, y + 3), (x + 25, y + 17)], fill="#facc15", outline="#b45309", width=1)
+        draw.ellipse([(x + 3, y + 11), (x + 15, y + 22)], fill="#ffffff", outline="#64748b", width=1)
+        draw.ellipse([(x + 9, y + 9), (x + 21, y + 21)], fill="#ffffff", outline="#64748b", width=1)
+        draw.rectangle([(x + 6, y + 15), (x + 19, y + 22)], fill="#ffffff")
+        draw.line([(x + 5, y + 22), (x + 20, y + 22)], fill="#64748b", width=1)
+        _draw_shortcut_arrow(draw, x + 2, y + 17)
+        return
+
+    if kind == "mine":
+        # Minecraft grass/dirt cube XP desktop shortcut
+        draw.rectangle([(x + 4, y + 4), (x + 24, y + 24)], fill="#8b5a2b", outline="#2e1d0d", width=1)
+        draw.rectangle([(x + 5, y + 5), (x + 23, y + 11)], fill="#4caf50")
+        draw.rectangle([(x + 8, y + 11), (x + 12, y + 15)], fill="#4caf50")
+        draw.rectangle([(x + 16, y + 11), (x + 19, y + 14)], fill="#4caf50")
+        draw.line([(x + 5, y + 5), (x + 23, y + 5)], fill="#86efac", width=1)
+        _draw_shortcut_arrow(draw, x + 2, y + 17)
+        return
+
+    if kind == "mumble":
+        # Mumble blue/silver voice speaker & headset icon
+        draw.ellipse([(x + 4, y + 4), (x + 24, y + 24)], fill="#1d4ed8", outline="#0f172a", width=1)
+        draw.polygon(
+            [(x + 7, y + 11), (x + 11, y + 11), (x + 16, y + 7), (x + 16, y + 20), (x + 11, y + 16), (x + 7, y + 16)],
+            fill="#f8fafc",
+            outline="#0f172a",
+        )
+        draw.arc([(x + 15, y + 9), (x + 21, y + 18)], start=290, end=70, fill="#fde047", width=2)
+        _draw_shortcut_arrow(draw, x + 2, y + 17)
+        return
+
+    if kind == "tv":
+        # Retro CRT Telkkari icon with rabbit-ear antennas
+        draw.line([(x + 11, y + 8), (x + 7, y + 2)], fill="#e2e8f0", width=2)
+        draw.line([(x + 17, y + 8), (x + 21, y + 2)], fill="#e2e8f0", width=2)
+        draw.rectangle([(x + 3, y + 8), (x + 25, y + 24)], fill="#334155", outline="#0f172a", width=1)
+        draw.rectangle([(x + 5, y + 10), (x + 19, y + 21)], fill="#38bdf8", outline="#0284c7", width=1)
+        draw.rectangle([(x + 21, y + 11), (x + 23, y + 13)], fill="#facc15")
+        draw.rectangle([(x + 21, y + 15), (x + 23, y + 17)], fill="#94a3b8")
+        _draw_shortcut_arrow(draw, x + 2, y + 17)
+        return
+
+    # "bot" / "app": P-iv-Botti XP desktop shortcut icon
     draw.rectangle([(x + 3, y + 3), (x + 24, y + 22)], fill="#0f172a", outline="#38bdf8", width=1)
     draw.rectangle([(x + 4, y + 4), (x + 23, y + 8)], fill="#0054e3")
     draw.rectangle([(x + 7, y + 12), (x + 10, y + 15)], fill="#4ade80")
@@ -493,33 +537,59 @@ def draw_xp_desktop_icons(
     taskbar_h: int,
     font_label: ImageFont.FreeTypeFont | ImageFont.ImageFont,
     col_cx: int = 36,
-) -> None:
-    """Draw a column of authentic Windows XP desktop icons along the left side of Bliss."""
+    selected_id: str | None = None,
+) -> dict[str, tuple[int, int, int, int]]:
+    """Draw a column of Windows XP system & command-app icons along the left side of Bliss.
+
+    Returns a mapping ``icon_id -> (x0, y0, x1, y1)`` for clickable targeting.
+    """
     icons = (
         ("computer", ("Oma", "tietokone")),
-        ("documents", ("Omat", "tiedostot")),
-        ("ie", ("Internet", "Explorer")),
         ("recycle", ("Roskakori",)),
-        ("bot", ("P-iv-Botti",)),
+        ("weather", ("Sääasema",)),
+        ("mine", ("Minecraft",)),
+        ("mumble", ("Mumble",)),
+        ("tv", ("Telkkari",)),
+        ("app", ("P-iv-Botti",)),
     )
-    avail_h = screen_h - taskbar_h - 14
-    slot_h = 68
-    y = 14
+    avail_h = screen_h - taskbar_h - 10
+    slot_h = 64 if avail_h >= 460 else 58
+    y = 12
+    rects: dict[str, tuple[int, int, int, int]] = {}
     for kind, label_lines in icons:
-        if y + 54 > avail_h:
+        if y + 50 > avail_h:
             break
+        is_sel = selected_id == kind
+        if is_sel:
+            draw.rectangle(
+                [(col_cx - 17, y - 2), (col_cx + 17, y + 29)],
+                fill="#316ac5",
+                outline="#7aa7e8",
+                width=1,
+            )
         _draw_desktop_icon_glyph(draw, kind, col_cx, y)
         ly = y + 31
+        max_w = 28
         for line in label_lines:
             tb = draw.textbbox((0, 0), line, font=font_label)
             tw = tb[2] - tb[0]
+            max_w = max(max_w, tw + 8)
             tx = col_cx - tw // 2 - tb[0]
             ty = ly - tb[1]
-            # Classic XP crisp dark shadow behind white desktop icon text
-            draw.text((tx + 1, ty + 1), line, font=font_label, fill="#0b1f44")
+            if is_sel:
+                draw.rectangle(
+                    [(col_cx - tw // 2 - 3, ly - 1), (col_cx + tw // 2 + 3, ly + 11)],
+                    fill="#316ac5",
+                    outline="#b5c9eb",
+                    width=1,
+                )
+            else:
+                draw.text((tx + 1, ty + 1), line, font=font_label, fill="#0b1f44")
             draw.text((tx, ty), line, font=font_label, fill="#ffffff")
             ly += 12
+        rects[kind] = (col_cx - max_w // 2, y, col_cx + max_w // 2, ly)
         y += slot_h
+    return rects
 
 
 def _draw_windows_flag(draw: ImageDraw.ImageDraw, x: int, y: int, size: int = 14) -> None:
@@ -648,6 +718,7 @@ def draw_xp_taskbar(
     taskbar_h: int = 28,
     net_rx: bool = True,
     net_tx: bool = True,
+    windows: Sequence[tuple[str, str, bool]] | None = None,
 ) -> None:
     """Draw the iconic Windows XP Luna Taskbar with Quick Launch and System Tray."""
     sw, sh = img.size
@@ -744,34 +815,58 @@ def draw_xp_taskbar(
     clock_fg = "#1e2436" if palette.name == "silver" else "#ffffff"
     draw.text((clock_x, clock_y), clock_txt, font=font_clock, fill=clock_fg)
 
-    # === ACTIVE WINDOW TASKBAR TAB ===
-    tab_max_w = max(80, min(210, tray_x - tab_x - 10))
-    if tab_max_w >= 80:
+    # === WINDOW TASKBAR TABS (SUPPORTING MULTIPLE OPEN PROGRAMS) ===
+    if windows is None:
+        tab_items: list[tuple[str, str, bool]] = [(window_title, icon_kind, True)]
+    else:
+        tab_items = list(windows)
+
+    avail_tabs_w = tray_x - tab_x - 10
+    if tab_items and avail_tabs_w >= 64:
+        gap = 4
+        n_tabs = len(tab_items)
+        per_tab_w = max(64, min(196, (avail_tabs_w - gap * (n_tabs - 1)) // n_tabs))
         tab_y = ty + 3
         tab_h = taskbar_h - 6
-        tab_mask = _all_rounded_mask(tab_max_w, tab_h, 3)
-        paste_vertical_gradient(img, tab_x, tab_y, tab_max_w, tab_h, palette.taskbar_active_stops, mask=tab_mask)
-        draw.line([(tab_x + 2, tab_y), (tab_x + tab_max_w - 3, tab_y)], fill="#10327a", width=1)
-        draw.line([(tab_x + 2, tab_y + tab_h - 1), (tab_x + tab_max_w - 3, tab_y + tab_h - 1)], fill="#4d88f0", width=1)
+        cur_x = tab_x
+        for w_title, w_icon, is_active in tab_items:
+            if cur_x + 48 > tray_x - 6:
+                break
+            tw = min(per_tab_w, tray_x - 6 - cur_x)
+            tab_mask = _all_rounded_mask(tw, tab_h, 3)
+            stops = palette.taskbar_active_stops if is_active else palette.taskbar_stops
+            paste_vertical_gradient(img, cur_x, tab_y, tw, tab_h, stops, mask=tab_mask)
+            if is_active:
+                draw.line([(cur_x + 2, tab_y), (cur_x + tw - 3, tab_y)], fill="#10327a", width=1)
+                draw.line([(cur_x + 2, tab_y + tab_h - 1), (cur_x + tw - 3, tab_y + tab_h - 1)], fill="#4d88f0", width=1)
+            else:
+                draw.line([(cur_x + 2, tab_y), (cur_x + tw - 3, tab_y)], fill="#8ab8ff", width=1)
+                draw.line([(cur_x + 2, tab_y + tab_h - 1), (cur_x + tw - 3, tab_y + tab_h - 1)], fill="#133d96", width=1)
 
-        draw_xp_program_icon(draw, tab_x + 5, tab_y + (tab_h - 14) // 2, kind=icon_kind, size=14)
+            draw_xp_program_icon(draw, cur_x + 5, tab_y + (tab_h - 14) // 2, kind=w_icon, size=14)
 
-        clean_title = sanitize_for_pil(window_title).strip() or "P-iv-Botti"
-        avail_txt_w = tab_max_w - 28
-        shown = clean_title
-        while shown and (draw.textbbox((0, 0), shown, font=font_tab)[2] > avail_txt_w):
-            shown = shown[:-1]
-        if shown != clean_title and len(shown) > 2:
-            shown = shown[:-1].rstrip() + "…"
-        tb = draw.textbbox((0, 0), shown or " ", font=font_tab)
-        th_ink = tb[3] - tb[1]
-        tab_fg = "#1e2436" if palette.name == "silver" else "#ffffff"
-        draw.text(
-            (tab_x + 23 - tb[0], tab_y + (tab_h - th_ink) // 2 - tb[1]),
-            shown,
-            font=font_tab,
-            fill=tab_fg,
-        )
+            clean_title = sanitize_for_pil(w_title).strip() or "P-iv-Botti"
+            avail_txt_w = max(12, tw - 26)
+            shown = clean_title
+            while shown and (draw.textbbox((0, 0), shown, font=font_tab)[2] > avail_txt_w):
+                shown = shown[:-1]
+            if shown != clean_title and len(shown) > 2:
+                shown = shown[:-1].rstrip() + "…"
+            tb = draw.textbbox((0, 0), shown or " ", font=font_tab)
+            th_ink = tb[3] - tb[1]
+            if palette.name == "silver":
+                tab_fg = "#1e2436"
+            elif is_active:
+                tab_fg = "#ffffff"
+            else:
+                tab_fg = "#e6efff"
+            draw.text(
+                (cur_x + 22 - tb[0], tab_y + (tab_h - th_ink) // 2 - tb[1]),
+                shown,
+                font=font_tab,
+                fill=tab_fg,
+            )
+            cur_x += tw + gap
 
 
 def draw_xp_scrollbar(
@@ -1075,6 +1170,60 @@ def draw_xp_cursor(img: Image.Image, x: int, y: int, kind: str = "arrow") -> Non
     img.paste(blended, (px0, py0))
 
 
+def _inactive_stops(
+    stops: tuple[tuple[float, tuple[int, int, int]], ...],
+    blend_rgb: tuple[int, int, int] = (146, 168, 214),
+    weight: float = 0.52,
+) -> tuple[tuple[float, tuple[int, int, int]], ...]:
+    """Desaturate/lighten Luna titlebar or caption button stops for an inactive window."""
+    out: list[tuple[float, tuple[int, int, int]]] = []
+    w = max(0.0, min(1.0, weight))
+    for pos, (r, g, b) in stops:
+        nr = int(round(r * (1.0 - w) + blend_rgb[0] * w))
+        ng = int(round(g * (1.0 - w) + blend_rgb[1] * w))
+        nb = int(round(b * (1.0 - w) + blend_rgb[2] * w))
+        out.append((pos, (nr, ng, nb)))
+    return tuple(out)
+
+
+def _tint_stops(
+    stops: tuple[tuple[float, tuple[int, int, int]], ...],
+    factor: float,
+) -> tuple[tuple[float, tuple[int, int, int]], ...]:
+    return tuple((pos, _tint_rgb(rgb, factor)) for pos, rgb in stops)
+
+
+def get_xp_window_close_rect(
+    win_x: int,
+    win_y: int,
+    win_w: int,
+    titlebar_h: int = 30,
+    border_w: int = 3,
+) -> tuple[int, int, int, int]:
+    """Return exact (x0, y0, x1, y1) screen rect of the window's Close [X] caption button."""
+    btn_size = 20
+    btn_y = win_y + (titlebar_h - btn_size) // 2 + 1
+    close_x = win_x + win_w - border_w - 4 - btn_size
+    return close_x, btn_y, close_x + btn_size, btn_y + btn_size
+
+
+def draw_xp_window_zoom_outline(
+    draw: ImageDraw.ImageDraw,
+    rect: tuple[int, int, int, int],
+    *,
+    titlebar_h: int = 24,
+) -> None:
+    """Draw a classic Windows XP wireframe outline during window open/close zoom animation."""
+    x0, y0, x1, y1 = rect
+    if x1 <= x0 + 4 or y1 <= y0 + 4:
+        return
+    draw.rectangle([(x0, y0), (x1, y1)], outline="#0b2f7a", width=2)
+    draw.rectangle([(x0 + 1, y0 + 1), (x1 - 1, y1 - 1)], outline="#dce8ff", width=1)
+    bar_bot = min(y1 - 2, y0 + titlebar_h)
+    if bar_bot > y0 + 4:
+        draw.rectangle([(x0 + 2, y0 + 2), (x1 - 2, bar_bot)], fill="#2b74e8")
+
+
 def _draw_caption_button(
     img: Image.Image,
     draw: ImageDraw.ImageDraw,
@@ -1084,33 +1233,43 @@ def _draw_caption_button(
     stops: tuple[tuple[float, tuple[int, int, int]], ...],
     glyph: str,
     is_silver: bool = False,
+    hovered: bool = False,
+    pressed: bool = False,
+    active: bool = True,
 ) -> None:
     """Draw a glossy Windows XP Luna Minimize / Maximize / Close caption button."""
+    eff_stops = stops
+    if not active:
+        eff_stops = _inactive_stops(eff_stops, weight=0.45)
+    elif pressed:
+        eff_stops = _tint_stops(eff_stops, 0.78)
+    elif hovered:
+        eff_stops = _tint_stops(eff_stops, 1.18)
+
     mask = _all_rounded_mask(size, size, 3)
-    # Outer white crisp XP button ring
-    ring_img = Image.new("RGB", (size, size), (255, 255, 255))
+    ring_col = (212, 224, 244) if not active else (255, 255, 255)
+    ring_img = Image.new("RGB", (size, size), ring_col)
     img.paste(ring_img, (x, y), mask=mask)
 
-    # Inner gradient face inset 1px
     inner = max(4, size - 2)
     inner_mask = _all_rounded_mask(inner, inner, 2)
-    paste_vertical_gradient(img, x + 1, y + 1, inner, inner, stops, mask=inner_mask)
+    paste_vertical_gradient(img, x + 1, y + 1, inner, inner, eff_stops, mask=inner_mask)
 
-    # Subtle glossy top-left specular gleam
-    draw.line([(x + 3, y + 2), (x + size - 4, y + 2)], fill="#ffffff", width=1)
+    if not pressed and active:
+        draw.line([(x + 3, y + 2), (x + size - 4, y + 2)], fill="#ffffff", width=1)
 
-    fg = "#242838" if (is_silver and glyph != "close") else "#ffffff"
+    fg = "#242838" if (is_silver and glyph != "close") else ("#e2ebff" if not active else "#ffffff")
+    off = 1 if pressed else 0
     if glyph == "min":
-        draw.rectangle([(x + 5, y + size - 7), (x + size - 6, y + size - 5)], fill=fg)
+        draw.rectangle([(x + 5 + off, y + size - 7 + off), (x + size - 6 + off, y + size - 5 + off)], fill=fg)
     elif glyph == "max":
-        draw.rectangle([(x + 5, y + 5), (x + size - 6, y + size - 6)], outline=fg, width=1)
-        draw.rectangle([(x + 5, y + 5), (x + size - 6, y + 7)], fill=fg)
+        draw.rectangle([(x + 5 + off, y + 5 + off), (x + size - 6 + off, y + size - 6 + off)], outline=fg, width=1)
+        draw.rectangle([(x + 5 + off, y + 5 + off), (x + size - 6 + off, y + 7 + off)], fill=fg)
     elif glyph == "close":
-        # Crisp bold X
-        p1 = (x + 6, y + 6)
-        p2 = (x + size - 7, y + size - 7)
-        p3 = (x + size - 7, y + 6)
-        p4 = (x + 6, y + size - 7)
+        p1 = (x + 6 + off, y + 6 + off)
+        p2 = (x + size - 7 + off, y + size - 7 + off)
+        p3 = (x + size - 7 + off, y + 6 + off)
+        p4 = (x + 6 + off, y + size - 7 + off)
         draw.line([p1, p2], fill=fg, width=2)
         draw.line([p3, p4], fill=fg, width=2)
 
@@ -1131,51 +1290,61 @@ def draw_xp_window_frame(
     menubar_h: int = 20,
     border_w: int = 3,
     show_menubar: bool = True,
+    active: bool = True,
+    close_hovered: bool = False,
+    close_pressed: bool = False,
 ) -> tuple[int, int, int, int]:
     """Draw the Windows XP Luna outer frame, title bar, caption buttons, and menu bar.
 
-    Returns the inner client body rect (client_x, client_y, client_w, client_h)
-    located below the menu bar (or title bar) and inside the 3px Luna borders.
+    Supports ``active=False`` for unfocused background windows and ``close_hovered`` /
+    ``close_pressed`` for realistic Close [X] button interaction.
+    Returns the inner client body rect (client_x, client_y, client_w, client_h).
     """
     # 1. Soft dark drop shadow behind XP window on Bliss desktop
     shadow_layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
     sd = ImageDraw.Draw(shadow_layer)
+    sh_alpha1 = 92 if active else 62
+    sh_alpha2 = 65 if active else 42
     sd.rectangle(
         [(win_x + 4, win_y + 5), (win_x + win_w + 4, win_y + win_h + 4)],
-        fill=(0, 0, 0, 92),
+        fill=(0, 0, 0, sh_alpha1),
     )
     sd.rectangle(
         [(win_x + 2, win_y + 3), (win_x + win_w + 2, win_y + win_h + 2)],
-        fill=(0, 0, 0, 65),
+        fill=(0, 0, 0, sh_alpha2),
     )
     blended = Image.alpha_composite(img.convert("RGBA"), shadow_layer).convert("RGB")
     img.paste(blended)
 
-    # 2. Outer Luna Blue window shell (rounded top corners, crisp bottom corners)
+    # 2. Outer Luna window shell (muted for inactive background windows)
+    b_outer = palette.border_outer if active else (112, 130, 168)
+    b_mid = palette.border_mid if active else (138, 158, 200)
+    b_inner = palette.border_inner if active else (178, 196, 230)
+
     win_mask = _top_rounded_mask(win_w, win_h, 8)
-    outer_fill = Image.new("RGB", (win_w, win_h), palette.border_outer)
+    outer_fill = Image.new("RGB", (win_w, win_h), b_outer)
     img.paste(outer_fill, (win_x, win_y), mask=win_mask)
 
     inner_shell_mask = _top_rounded_mask(win_w - 2, win_h - 2, 7)
-    mid_fill = Image.new("RGB", (win_w - 2, win_h - 2), palette.border_mid)
+    mid_fill = Image.new("RGB", (win_w - 2, win_h - 2), b_mid)
     img.paste(mid_fill, (win_x + 1, win_y + 1), mask=inner_shell_mask)
 
-    # Side & bottom highlight lines along the 3px XP frame
     draw.line(
         [(win_x + 2, win_y + titlebar_h), (win_x + 2, win_y + win_h - 3)],
-        fill=palette.border_inner,
+        fill=b_inner,
         width=1,
     )
     draw.line(
         [(win_x + win_w - 3, win_y + titlebar_h), (win_x + win_w - 3, win_y + win_h - 3)],
-        fill=palette.border_inner,
+        fill=b_inner,
         width=1,
     )
 
-    # 3. Glossy Luna Title Bar
+    # 3. Glossy Luna Title Bar (vibrant when active, desaturated pale blue when inactive)
     tb_mask = _top_rounded_mask(win_w - 2, titlebar_h, 7)
+    title_stops = palette.title_stops if active else _inactive_stops(palette.title_stops, weight=0.58)
     paste_vertical_gradient(
-        img, win_x + 1, win_y + 1, win_w - 2, titlebar_h, palette.title_stops, mask=tb_mask
+        img, win_x + 1, win_y + 1, win_w - 2, titlebar_h, title_stops, mask=tb_mask
     )
 
     # Caption buttons on right: Minimize, Maximize, Close
@@ -1187,9 +1356,21 @@ def draw_xp_window_frame(
     min_x = max_x - btn_gap - btn_size
 
     is_silver = palette.name == "silver"
-    _draw_caption_button(img, draw, min_x, btn_y, btn_size, palette.btn_stops, "min", is_silver=is_silver)
-    _draw_caption_button(img, draw, max_x, btn_y, btn_size, palette.btn_stops, "max", is_silver=is_silver)
-    _draw_caption_button(img, draw, close_x, btn_y, btn_size, palette.close_stops, "close", is_silver=is_silver)
+    _draw_caption_button(img, draw, min_x, btn_y, btn_size, palette.btn_stops, "min", is_silver=is_silver, active=active)
+    _draw_caption_button(img, draw, max_x, btn_y, btn_size, palette.btn_stops, "max", is_silver=is_silver, active=active)
+    _draw_caption_button(
+        img,
+        draw,
+        close_x,
+        btn_y,
+        btn_size,
+        palette.close_stops,
+        "close",
+        is_silver=is_silver,
+        hovered=close_hovered,
+        pressed=close_pressed,
+        active=active,
+    )
 
     # Title bar program icon on left
     icon_x = win_x + 8
@@ -1210,8 +1391,12 @@ def draw_xp_window_frame(
     ink_h = tb[3] - tb[1]
     tx = title_x - tb[0]
     ty = win_y + 1 + (titlebar_h - ink_h) // 2 - tb[1]
-    draw.text((tx + 1, ty + 1), shown_title, font=font_title, fill=palette.title_shadow)
-    draw.text((tx, ty), shown_title, font=font_title, fill=palette.title_text)
+    if active:
+        draw.text((tx + 1, ty + 1), shown_title, font=font_title, fill=palette.title_shadow)
+        draw.text((tx, ty), shown_title, font=font_title, fill=palette.title_text)
+    else:
+        inactive_fg = (76, 84, 104) if is_silver else (222, 232, 250)
+        draw.text((tx, ty), shown_title, font=font_title, fill=inactive_fg)
 
     # 4. Classic XP beige client interior
     client_x = win_x + border_w

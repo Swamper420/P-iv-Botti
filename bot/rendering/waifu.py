@@ -6,7 +6,7 @@ import functools
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from bot.rendering.icons import sanitize_for_pil
 
@@ -23,8 +23,8 @@ _POSE_ANCHOR_X: dict[str, float] = {
 VALID_WAIFU_POSES: tuple[str, ...] = ("idle", "point", "work", "happy")
 
 
-@functools.lru_cache(maxsize=16)
-def _load_pose_sprite(pose: str, target_h: int) -> Image.Image | None:
+@functools.lru_cache(maxsize=32)
+def _load_pose_sprite(pose: str, target_h: int, facing: str = "left") -> Image.Image | None:
     """Load and resize a crisp RGBA waifu sprite pose (cached)."""
     key = pose if pose in _POSE_ANCHOR_X else "idle"
     path = WAIFU_ASSETS_DIR / f"{key}.png"
@@ -37,15 +37,17 @@ def _load_pose_sprite(pose: str, target_h: int) -> Image.Image | None:
             w = max(1, int(round(rgba.width * (h / max(1, rgba.height)))))
             if (rgba.width, rgba.height) != (w, h):
                 rgba = rgba.resize((w, h), Image.LANCZOS)
+            if facing == "right":
+                rgba = ImageOps.mirror(rgba)
             return rgba
     except Exception:
         return None
 
 
-@functools.lru_cache(maxsize=16)
-def _make_drop_shadow(pose: str, target_h: int) -> Image.Image | None:
+@functools.lru_cache(maxsize=32)
+def _make_drop_shadow(pose: str, target_h: int, facing: str = "left") -> Image.Image | None:
     """Precompute a subtle translucent dark silhouette shadow for the given pose."""
-    sprite = _load_pose_sprite(pose, target_h)
+    sprite = _load_pose_sprite(pose, target_h, facing=facing)
     if sprite is None:
         return None
     alpha = np.asarray(sprite.split()[-1], dtype=np.float32)
@@ -171,31 +173,45 @@ def draw_desktop_waifu(
     target_h: int = 212,
     bob_y: int = 0,
     lean_x: int = 0,
+    facing: str = "left",
+    tilt_deg: float = 0.0,
     speech: str | None = None,
     font_speech: ImageFont.FreeTypeFont | ImageFont.ImageFont | None = None,
 ) -> bool:
     """Composite the animated Windows XP anime desktop waifu + optional speech balloon.
 
+    Supports horizontal movement across the desktop, left/right facing, subtle stride
+    tilt, and a grounded drop shadow that responds to vertical hop height.
     Returns True if the sprite was rendered cleanly, False if assets were missing.
     """
     key = pose if pose in _POSE_ANCHOR_X else "idle"
-    sprite = _load_pose_sprite(key, target_h)
+    face = "right" if facing == "right" else "left"
+    sprite = _load_pose_sprite(key, target_h, facing=face)
     if sprite is None:
         return False
 
+    shadow = _make_drop_shadow(key, target_h, facing=face)
+    if abs(tilt_deg) >= 0.25:
+        clamped_tilt = max(-8.0, min(8.0, float(tilt_deg)))
+        sprite = sprite.rotate(clamped_tilt, resample=Image.BICUBIC, expand=True)
+        if shadow is not None:
+            shadow = shadow.rotate(clamped_tilt, resample=Image.BICUBIC, expand=True)
+
     sw, sh = sprite.size
-    anchor_frac = _POSE_ANCHOR_X.get(key, 0.50)
+    base_frac = _POSE_ANCHOR_X.get(key, 0.50)
+    anchor_frac = (1.0 - base_frac) if face == "right" else base_frac
     dx = int(round(anchor_x - sw * anchor_frac + lean_x))
     dy = int(round(bottom_y - sh + bob_y))
 
-    # Clamp horizontally so she never gets cut off on the right CRT edge
-    max_x = img.width - sw - 2
-    dx = min(dx, max_x)
+    # Clamp horizontally so she can walk anywhere on screen without clipping off either CRT edge
+    max_x = max(2, img.width - sw - 2)
+    dx = max(2, min(dx, max_x))
 
-    # Subtle drop shadow behind her onto Bliss / window edge
-    shadow = _make_drop_shadow(key, target_h)
+    # Grounded contact shadow: stays closer to bottom_y when she hops up
     if shadow is not None:
-        _paste_rgba_clipped(img, shadow, dx + 3, dy + 2)
+        sh_dy = int(round(bottom_y - sh + max(-1, bob_y // 3)))
+        sh_dx = dx + (3 if face == "left" else -3)
+        _paste_rgba_clipped(img, shadow, sh_dx, sh_dy + 2)
 
     _paste_rgba_clipped(img, sprite, dx, dy)
 

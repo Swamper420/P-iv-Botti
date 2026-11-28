@@ -14,6 +14,13 @@ from bot.rendering.crt_monitor import (
     compute_crt_4_3_geometry,
     compute_crt_geometry,
 )
+from bot.rendering.desktop_state import (
+    DEFAULT_DESKTOP_STATE_PATH,
+    DesktopState,
+    DesktopWindowState,
+    load_desktop_state,
+    save_desktop_state,
+)
 from bot.rendering.engine import DesktopScene, render_card, render_table_card, render_text_card
 from bot.rendering.sound import (
     SAMPLE_RATE,
@@ -64,7 +71,10 @@ __all__ = [
     "CardElement",
     "CodeBlockElement",
     "DARK_THEME",
+    "DEFAULT_DESKTOP_STATE_PATH",
     "DesktopScene",
+    "DesktopState",
+    "DesktopWindowState",
     "DividerElement",
     "HeroElement",
     "ImageElement",
@@ -93,12 +103,14 @@ __all__ = [
     "draw_desktop_waifu",
     "draw_waifu_speech_balloon",
     "extract_sound_events",
+    "load_desktop_state",
     "render_card",
     "render_card_gif",
     "render_card_mp4",
     "render_card_video",
     "render_table_card",
     "render_text_card",
+    "save_desktop_state",
     "synthesize_xp_soundtrack",
     "theme_from_config",
 ]
