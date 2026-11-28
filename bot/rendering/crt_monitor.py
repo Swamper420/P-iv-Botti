@@ -11,9 +11,29 @@ import shutil
 import subprocess
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 LOGGER = logging.getLogger(__name__)
+
+_SANS_BOLD_PATHS = (
+    "/usr/share/fonts/liberation/LiberationSans-Bold.ttf",
+    "/usr/share/fonts/noto/NotoSans-Bold.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/Adwaita/AdwaitaSans-Regular.ttf",
+)
+
+
+@functools.lru_cache(maxsize=24)
+def _crt_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    for p in _SANS_BOLD_PATHS:
+        if Path(p).is_file():
+            try:
+                return ImageFont.truetype(p, max(6, int(size)))
+            except Exception:
+                continue
+    return ImageFont.load_default()
 
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 DEFAULT_SVG_ASSET_PATH = ASSETS_DIR / "crt_monitor.svg"
@@ -524,54 +544,538 @@ def _rasterize_svg(svg_xml: str, width: int, height: int) -> Image.Image | None:
         return None
 
 
-def _render_crt_bezel_pil_fallback(geo: CRTGeometry) -> Image.Image:
-    """Pure-PIL fallback CRT bezel if rsvg-convert is unavailable."""
-    img = Image.new("RGBA", (geo.total_w, geo.total_h), (20, 19, 17, 255))
-    draw = ImageDraw.Draw(img)
+def _interp_stops(
+    t: np.ndarray,
+    stops: tuple[tuple[float, tuple[int, int, int]], ...],
+) -> np.ndarray:
+    """Interpolate RGB (H, W, 3) float32 array from normalized coordinate field t in [0, 1]."""
+    pos = np.array([s[0] for s in stops], dtype=np.float32)
+    r = np.interp(t, pos, [s[1][0] for s in stops])
+    g = np.interp(t, pos, [s[1][1] for s in stops])
+    b = np.interp(t, pos, [s[1][2] for s in stops])
+    return np.stack([r, g, b], axis=-1).astype(np.uint8)
 
+
+def _linear_grad_image(
+    width: int,
+    height: int,
+    stops: tuple[tuple[float, tuple[int, int, int]], ...],
+    direction: str = "vertical",
+) -> Image.Image:
+    w, h = max(1, int(width)), max(1, int(height))
+    if direction == "horizontal":
+        t = np.broadcast_to(np.linspace(0.0, 1.0, w, dtype=np.float32)[None, :], (h, w))
+    elif direction == "diagonal":
+        yy = np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None]
+        xx = np.linspace(0.0, 1.0, w, dtype=np.float32)[None, :]
+        t = 0.5 * (xx + yy)
+    else:
+        t = np.broadcast_to(np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None], (h, w))
+    return Image.fromarray(_interp_stops(t, stops), mode="RGB")
+
+
+def _draw_rounded_outline_aa(
+    base: Image.Image,
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+    radius: int,
+    color: tuple[int, int, int, int],
+    stroke: int = 1,
+) -> None:
+    """Draw a smooth 2x supersampled anti-aliased rounded rectangle outline onto RGBA base."""
+    if w <= 2 or h <= 2:
+        return
+    outer = _rounded_rect_alpha_mask(w, h, radius)
+    inner_w = max(0, w - 2 * stroke)
+    inner_h = max(0, h - 2 * stroke)
+    if inner_w > 0 and inner_h > 0:
+        inner = _rounded_rect_alpha_mask(inner_w, inner_h, max(0, radius - stroke))
+        outer_arr = np.asarray(outer, dtype=np.int16).copy()
+        inner_arr = np.asarray(inner, dtype=np.int16)
+        outer_arr[stroke : stroke + inner_h, stroke : stroke + inner_w] = np.clip(
+            outer_arr[stroke : stroke + inner_h, stroke : stroke + inner_w] - inner_arr,
+            0,
+            255,
+        )
+        ring_alpha = (outer_arr.astype(np.float32) * (color[3] / 255.0)).astype(np.uint8)
+    else:
+        ring_alpha = (np.asarray(outer, dtype=np.float32) * (color[3] / 255.0)).astype(np.uint8)
+
+    layer = Image.new("RGBA", (w, h), (color[0], color[1], color[2], 255))
+    layer.putalpha(Image.fromarray(ring_alpha, mode="L"))
+    base.alpha_composite(layer, (x, y))
+
+
+def _draw_tracked_centered_text(
+    draw: ImageDraw.ImageDraw,
+    cx: float,
+    cy: float,
+    text: str,
+    font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+    fill: tuple[int, int, int, int],
+    tracking: float = 1.5,
+) -> None:
+    """Draw horizontally tracked text centered at (cx, cy)."""
+    if not text:
+        return
+    widths = [draw.textbbox((0, 0), ch, font=font)[2] - draw.textbbox((0, 0), ch, font=font)[0] for ch in text]
+    # Preserve sensible space width
+    space_w = max(3, int(draw.textbbox((0, 0), "A", font=font)[2] * 0.55))
+    widths = [space_w if ch == " " else max(1, w) for ch, w in zip(text, widths)]
+    total_w = sum(widths) + tracking * max(0, len(text) - 1)
+    ref_b = draw.textbbox((0, 0), "ÄG", font=font)
+    ink_h = ref_b[3] - ref_b[1]
+    cursor_x = cx - total_w / 2.0
+    top_y = cy - ink_h / 2.0 - ref_b[1]
+    for ch, cw in zip(text, widths):
+        if ch != " ":
+            cb = draw.textbbox((0, 0), ch, font=font)
+            draw.text((cursor_x - cb[0], top_y), ch, font=font, fill=fill)
+        cursor_x += cw + tracking
+
+
+@functools.lru_cache(maxsize=32)
+def _render_crt_bezel_pil_fallback(geo: CRTGeometry) -> Image.Image:
+    """Zero-dependency Pillow + NumPy CRT monitor renderer matching the SVG 1:1."""
+    w, h = geo.total_w, geo.total_h
     bx, by, bw, bh = geo.body_x, geo.body_y, geo.body_w, geo.body_h
     sx, sy, sw, sh = geo.screen_x, geo.screen_y, geo.screen_w, geo.screen_h
+    r = geo.outer_r
+    tr = geo.tube_r
 
-    # Pedestal hint
-    foot_w = int(bw * 0.52)
+    chamfer = max(8, min(14, int(geo.bezel_side * 0.42)))
+    gasket = max(4, min(7, int(geo.bezel_side * 0.20)))
+    cx1 = sx - chamfer - gasket
+    cy1 = sy - chamfer - gasket
+    cx2 = sx + sw + chamfer + gasket
+    cy2 = sy + sh + chamfer + gasket
+    gx1 = sx - gasket
+    gy1 = sy - gasket
+    gx2 = sx + sw + gasket
+    gy2 = sy + sh + gasket
+    gw = gx2 - gx1
+    gh = gy2 - gy1
+
+    # 1. Radial dark desk studio backdrop
+    yy = np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None]
+    xx = np.linspace(0.0, 1.0, w, dtype=np.float32)[None, :]
+    dist = np.sqrt(((xx - 0.50) / 0.72) ** 2 + ((yy - 0.42) / 0.72) ** 2)
+    bg_rgb = _interp_stops(
+        np.clip(dist, 0.0, 1.0),
+        (
+            (0.00, (38, 36, 33)),
+            (0.65, (24, 22, 20)),
+            (1.00, (15, 14, 13)),
+        ),
+    )
+    img = Image.fromarray(bg_rgb, mode="RGB").convert("RGBA")
+    draw = ImageDraw.Draw(img)
+
+    # 2. Monitor swivel stand cast shadow, neck & foot
+    stand_top_y = by + bh - 2
+    neck_w = int(bw * 0.36)
+    neck_x = bx + (bw - neck_w) // 2
+    foot_w = int(bw * 0.56)
     foot_x = bx + (bw - foot_w) // 2
-    draw.rectangle(
-        [(foot_x, by + bh - 1), (foot_x + foot_w, geo.total_h - geo.desk_bot)],
-        fill=(182, 173, 152, 255),
-        outline=(110, 102, 86, 255),
+    foot_y = stand_top_y + max(4, geo.stand_h // 2)
+    foot_h = max(6, geo.stand_h - max(3, geo.stand_h // 3))
+
+    sh_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    sh_d = ImageDraw.Draw(sh_layer)
+    shadow_rx = int(foot_w * 0.56)
+    shadow_ry = max(4, geo.desk_bot)
+    shadow_cy = h - max(3, geo.desk_bot // 2)
+    sh_d.ellipse(
+        [(w // 2 - shadow_rx, shadow_cy - shadow_ry), (w // 2 + shadow_rx, shadow_cy + shadow_ry)],
+        fill=(0, 0, 0, 165),
+    )
+    img.alpha_composite(sh_layer)
+
+    neck_h = max(2, (foot_y + 2) - stand_top_y)
+    neck_grad = _linear_grad_image(
+        neck_w,
+        neck_h,
+        ((0.0, (101, 94, 80)), (0.45, (140, 131, 112)), (1.0, (93, 87, 74))),
+        "vertical",
+    )
+    neck_mask = Image.new("L", (neck_w, neck_h), 0)
+    ImageDraw.Draw(neck_mask).polygon(
+        [(0, 0), (neck_w - 1, 0), (neck_w - 9, neck_h - 1), (8, neck_h - 1)],
+        fill=255,
+    )
+    img.paste(neck_grad.convert("RGBA"), (neck_x, stand_top_y), mask=neck_mask)
+
+    foot_grad = _linear_grad_image(
+        foot_w,
+        foot_h,
+        ((0.0, (213, 205, 185)), (0.50, (187, 178, 154)), (1.0, (138, 129, 110))),
+        "vertical",
+    )
+    foot_mask = _rounded_rect_alpha_mask(foot_w, foot_h, 4)
+    img.paste(foot_grad.convert("RGBA"), (foot_x, foot_y), mask=foot_mask)
+    _draw_rounded_outline_aa(img, foot_x, foot_y, foot_w, foot_h, 4, (110, 102, 86, 255), stroke=1)
+    draw = ImageDraw.Draw(img)
+    draw.line([(foot_x + 6, foot_y + 1), (foot_x + foot_w - 6, foot_y + 1)], fill=(235, 229, 213, 160), width=1)
+
+    # 3. Drop shadow behind main CRT chassis
+    body_mask = _rounded_rect_alpha_mask(bw, bh, r)
+    body_shadow = Image.new("RGBA", (bw, bh), (0, 0, 0, 122))
+    sh_alpha = (np.asarray(body_mask, dtype=np.float32) * (122.0 / 255.0)).astype(np.uint8)
+    body_shadow.putalpha(Image.fromarray(sh_alpha, mode="L"))
+    img.alpha_composite(body_shadow, (min(w - bw, bx + 2), min(h - bh, by + 4)))
+
+    # 4. Main Beige CRT Chassis (diagonal gradient + vertical studio sheen)
+    beige_img = _linear_grad_image(
+        bw,
+        bh,
+        (
+            (0.00, (235, 229, 211)),
+            (0.18, (221, 214, 194)),
+            (0.55, (207, 199, 176)),
+            (0.88, (191, 182, 158)),
+            (1.00, (173, 164, 139)),
+        ),
+        "diagonal",
+    )
+    b_arr = np.asarray(beige_img, dtype=np.float32)
+    by_norm = np.linspace(0.0, 1.0, bh, dtype=np.float32)[:, None]
+    # Top highlight sheen & bottom ambient darkening
+    top_sheen = np.interp(by_norm, [0.0, 0.10, 0.25, 1.0], [0.34, 0.06, 0.0, 0.0])[:, :, None]
+    bot_shade = np.interp(by_norm, [0.0, 0.86, 1.0], [0.0, 0.0, 0.22])[:, :, None]
+    b_arr = b_arr * (1.0 - top_sheen) + 255.0 * top_sheen
+    b_arr = b_arr * (1.0 - bot_shade) + np.array([58.0, 52.0, 40.0], dtype=np.float32) * bot_shade
+    np.clip(b_arr, 0.0, 255.0, out=b_arr)
+    beige_rgba = Image.fromarray(b_arr.astype(np.uint8), mode="RGB").convert("RGBA")
+    img.paste(beige_rgba, (bx, by), mask=body_mask)
+
+    # Outer chassis border & molded plastic highlights
+    _draw_rounded_outline_aa(img, bx, by, bw, bh, r, (107, 99, 84, 255), stroke=2)
+    draw = ImageDraw.Draw(img)
+    draw.line([(bx + r, by + 2), (bx + bw - r, by + 2)], fill=(247, 243, 232, 205), width=1)
+    draw.line([(bx + 2, by + r), (bx + 2, by + bh - r)], fill=(240, 234, 219, 145), width=1)
+
+    # Molded casing contour seam
+    seam = 6
+    _draw_rounded_outline_aa(
+        img, bx + seam, by + seam, bw - seam * 2, bh - seam * 2, max(4, r - 4), (158, 150, 130, 132), stroke=1
+    )
+    _draw_rounded_outline_aa(
+        img,
+        bx + seam + 1,
+        by + seam + 1,
+        bw - seam * 2 - 2,
+        bh - seam * 2 - 2,
+        max(4, r - 5),
+        (242, 237, 224, 140),
+        stroke=1,
+    )
+
+    # Top subtle ventilation grooves
+    draw = ImageDraw.Draw(img)
+    vent_y = by + max(5, int(geo.bezel_top * 0.26))
+    vent_w = max(42, int(bw * 0.14))
+    for side_x in (bx + r + 14, bx + bw - r - 14 - vent_w):
+        for i in range(3):
+            vy = vent_y + i * 3
+            draw.line([(side_x, vy), (side_x + vent_w, vy)], fill=(158, 149, 129, 170), width=1)
+            draw.line([(side_x, vy + 1), (side_x + vent_w, vy + 1)], fill=(240, 235, 220, 165), width=1)
+
+    # 5. Deep 4-sided 3D chamfered recessed bezel slopes
+    c_w = cx2 - cx1
+    c_h = cy2 - cy1
+
+    def _paste_slope(
+        pts: list[tuple[int, int]],
+        stops: tuple[tuple[float, tuple[int, int, int]], ...],
+        direction: str,
+        rx: int,
+        ry: int,
+        rw: int,
+        rh: int,
+    ) -> None:
+        if rw <= 0 or rh <= 0:
+            return
+        g_img = _linear_grad_image(rw, rh, stops, direction).convert("RGBA")
+        m = Image.new("L", (rw, rh), 0)
+        rel_pts = [(px - rx, py - ry) for px, py in pts]
+        ImageDraw.Draw(m).polygon(rel_pts, fill=255)
+        img.paste(g_img, (rx, ry), mask=m)
+
+    _paste_slope(
+        [(cx1, cy1), (cx2, cy1), (gx2, gy1), (gx1, gy1)],
+        ((0.0, (158, 149, 128)), (1.0, (112, 105, 88))),
+        "vertical",
+        cx1,
+        cy1,
+        c_w,
+        gy1 - cy1 + 1,
+    )
+    _paste_slope(
+        [(cx1, cy1), (gx1, gy1), (gx1, gy2), (cx1, cy2)],
+        ((0.0, (184, 175, 153)), (1.0, (139, 131, 111))),
+        "horizontal",
+        cx1,
+        cy1,
+        gx1 - cx1 + 1,
+        c_h,
+    )
+    _paste_slope(
+        [(cx1, cy2), (gx1, gy2), (gx2, gy2), (cx2, cy2)],
+        ((0.0, (196, 187, 165)), (0.45, (229, 223, 208)), (1.0, (236, 230, 214))),
+        "vertical",
+        cx1,
+        gy2,
+        c_w,
+        cy2 - gy2 + 1,
+    )
+    _paste_slope(
+        [(cx2, cy1), (cx2, cy2), (gx2, gy2), (gx2, gy1)],
+        ((0.0, (189, 180, 159)), (1.0, (221, 214, 195))),
+        "horizontal",
+        gx2,
+        cy1,
+        cx2 - gx2 + 1,
+        c_h,
+    )
+
+    _draw_rounded_outline_aa(img, cx1, cy1, c_w, c_h, 4, (133, 124, 105, 190), stroke=1)
+    draw = ImageDraw.Draw(img)
+    draw.line([(cx1 + 1, cy2 + 1), (cx2, cy2 + 1)], fill=(244, 239, 226, 205), width=1)
+    draw.line([(cx2 + 1, cy1 + 1), (cx2 + 1, cy2)], fill=(235, 229, 213, 180), width=1)
+
+    # 6. Dark charcoal CRT tube gasket + inner cavity
+    gasket_grad = _linear_grad_image(
+        gw,
+        gh,
+        ((0.0, (25, 24, 23)), (0.5, (38, 36, 34)), (1.0, (53, 50, 46))),
+        "diagonal",
+    ).convert("RGBA")
+    gasket_mask = _rounded_rect_alpha_mask(gw, gh, tr + 3)
+    img.paste(gasket_grad, (gx1, gy1), mask=gasket_mask)
+    _draw_rounded_outline_aa(img, gx1, gy1, gw, gh, tr + 3, (17, 16, 15, 255), stroke=1)
+
+    cavity = Image.new("RGBA", (sw, sh), (10, 12, 16, 255))
+    img.paste(cavity, (sx, sy), mask=_rounded_rect_alpha_mask(sw, sh, tr))
+
+    # 7. === MONITOR CHIN DETAILS ===
+    chin_y = cy2 + 2
+    chin_h = max(26, (by + bh) - chin_y - 4)
+    chin_mid_y = chin_y + chin_h * 0.48
+    draw = ImageDraw.Draw(img)
+
+    # Left: Vintage TCO'99 micro compliance sticker
+    tco_x = sx + 2
+    tco_w = 38
+    tco_h = 15
+    tco_y = int(round(chin_mid_y - tco_h / 2.0))
+    tco_box = Image.new("RGBA", (tco_w, tco_h), (232, 229, 218, 255))
+    img.paste(tco_box, (tco_x, tco_y), mask=_rounded_rect_alpha_mask(tco_w, tco_h, 2))
+    _draw_rounded_outline_aa(img, tco_x, tco_y, tco_w, tco_h, 2, (153, 145, 126, 255), stroke=1)
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([(tco_x + 3, tco_y + 3), (tco_x + 5, tco_y + tco_h - 3)], fill=(27, 117, 188, 255))
+    draw.rectangle([(tco_x + 7, tco_y + 3), (tco_x + 8, tco_y + tco_h - 3)], fill=(57, 181, 74, 255))
+    tco_font = _crt_font(7)
+    _draw_tracked_centered_text(
+        draw, tco_x + 23.5, tco_y + tco_h / 2.0, "TCO'99", tco_font, (45, 49, 56, 255), tracking=0.1
+    )
+
+    # Center: Embossed Metallic Brand Nameplate
+    brand_cx = w / 2.0
+    brand_font_sz = max(10, min(13, int(chin_h * 0.34)))
+    model_font_sz = max(7, min(8, int(chin_h * 0.22)))
+    plate_w = max(130, int(brand_font_sz * 11.0))
+    plate_h = max(22, int(chin_h * 0.72))
+    plate_x = int(round(brand_cx - plate_w / 2.0))
+    plate_y = int(round(chin_mid_y - plate_h / 2.0))
+
+    plate_grad = _linear_grad_image(
+        plate_w,
+        plate_h,
+        (
+            (0.00, (185, 177, 156)),
+            (0.18, (216, 209, 190)),
+            (0.82, (204, 196, 175)),
+            (1.00, (236, 230, 214)),
+        ),
+        "vertical",
+    ).convert("RGBA")
+    img.paste(plate_grad, (plate_x, plate_y), mask=_rounded_rect_alpha_mask(plate_w, plate_h, 3))
+    _draw_rounded_outline_aa(img, plate_x, plate_y, plate_w, plate_h, 3, (154, 145, 125, 255), stroke=1)
+    draw = ImageDraw.Draw(img)
+    draw.line(
+        [(plate_x + 3, plate_y + plate_h), (plate_x + plate_w - 3, plate_y + plate_h)],
+        fill=(244, 239, 226, 205),
         width=1,
     )
 
-    # Outer beige chassis
-    draw.rectangle(
-        [(bx, by), (bx + bw - 1, by + bh - 1)],
-        fill=(210, 202, 181, 255),
-        outline=(112, 104, 88, 255),
-        width=2,
+    b_font = _crt_font(brand_font_sz)
+    m_font = _crt_font(model_font_sz)
+    _draw_tracked_centered_text(
+        draw, brand_cx, plate_y + plate_h * 0.34 + 1, "P-IV BOTTI", b_font, (245, 241, 228, 165), tracking=2.0
     )
-    # Top-left plastic highlight
-    draw.line([(bx + 2, by + 2), (bx + bw - 3, by + 2)], fill=(242, 237, 224, 255), width=2)
-    draw.line([(bx + 2, by + 2), (bx + 2, by + bh - 3)], fill=(235, 229, 215, 255), width=1)
+    _draw_tracked_centered_text(
+        draw, brand_cx, plate_y + plate_h * 0.34, "P-IV BOTTI", b_font, (58, 55, 48, 255), tracking=2.0
+    )
+    _draw_tracked_centered_text(
+        draw, brand_cx, plate_y + plate_h * 0.75, "TRINITRON XP-17", m_font, (99, 93, 80, 255), tracking=1.2
+    )
 
-    # Recessed bevel + dark gasket
-    chamfer = 10
-    draw.rectangle(
-        [(sx - chamfer, sy - chamfer), (sx + sw + chamfer, sy + sh + chamfer)],
-        fill=(152, 144, 125, 255),
-        outline=(122, 115, 98, 255),
-        width=1,
-    )
-    draw.rectangle(
-        [(sx - 4, sy - 4), (sx + sw + 4, sy + sh + 4)],
-        fill=(32, 30, 28, 255),
-    )
-    draw.rectangle([(sx, sy), (sx + sw, sy + sh)], fill=(12, 14, 18, 255))
+    # Right: OSD buttons + Power button + Glowing Green Power LED
+    led_r = max(3.2, min(4.6, chin_h * 0.115))
+    led_cx = float(sx + sw - 6)
+    led_cy = chin_mid_y
 
-    # Green power LED on chin right
-    led_cx = sx + sw - 10
-    led_cy = by + bh - geo.bezel_bottom // 2
-    draw.ellipse([(led_cx - 4, led_cy - 4), (led_cx + 4, led_cy + 4)], fill=(58, 232, 42, 255))
+    pwr_r = max(6.5, min(8.8, chin_h * 0.23))
+    pwr_cx = led_cx - led_r - pwr_r - 11.0
+    pwr_cy = chin_mid_y
+
+    btn_w = max(14, min(19, int(chin_h * 0.46)))
+    btn_h = max(7, min(9, int(round(chin_h * 0.24))))
+    btn_gap = 6
+    osd_right = pwr_cx - pwr_r - 16.0
+    osd_labels = ("MENU", "-", "+", "AUTO")
+    osd_font = _crt_font(7)
+    osd_grad = _linear_grad_image(
+        btn_w,
+        btn_h,
+        ((0.0, (232, 226, 209)), (0.65, (203, 195, 174)), (1.0, (179, 170, 147))),
+        "vertical",
+    ).convert("RGBA")
+    osd_mask = _rounded_rect_alpha_mask(btn_w, btn_h, 2)
+    well_mask = _rounded_rect_alpha_mask(btn_w + 2, btn_h + 2, 3)
+    well_fill = Image.new("RGBA", (btn_w + 2, btn_h + 2), (139, 130, 111, 255))
+
+    for idx, lbl in enumerate(osd_labels):
+        rev_idx = len(osd_labels) - 1 - idx
+        bx_btn = int(round(osd_right - (rev_idx + 1) * btn_w - rev_idx * btn_gap))
+        by_btn = int(round(chin_mid_y - btn_h / 2.0 - 3.0))
+        img.paste(well_fill, (bx_btn - 1, by_btn - 1), mask=well_mask)
+        img.paste(osd_grad, (bx_btn, by_btn), mask=osd_mask)
+        draw = ImageDraw.Draw(img)
+        draw.line([(bx_btn + 1, by_btn), (bx_btn + btn_w - 2, by_btn)], fill=(241, 236, 222, 210), width=1)
+        _draw_tracked_centered_text(
+            draw, bx_btn + btn_w / 2.0, by_btn + btn_h + 5.0, lbl, osd_font, (94, 87, 73, 255), tracking=0.2
+        )
+
+    # Recessed circular Power Button (2x supersampled)
+    pr_box = int(round((pwr_r + 3.0) * 2))
+    pr_s = pr_box * 2
+    p_layer = Image.new("RGBA", (pr_s, pr_s), (0, 0, 0, 0))
+    py_g, px_g = np.mgrid[0:pr_s, 0:pr_s].astype(np.float32)
+    pc = pr_s / 2.0
+    p_dist = np.sqrt((px_g - pc) ** 2 + (py_g - pc) ** 2)
+    # Recessed well ring
+    well_r_s = (pwr_r + 1.8) * 2.0
+    btn_r_s = pwr_r * 2.0
+    p_arr = np.zeros((pr_s, pr_s, 4), dtype=np.uint8)
+    well_m = p_dist <= well_r_s
+    p_arr[well_m] = (132, 123, 104, 255)
+    # Radial-lit button face
+    g_dist = np.sqrt((px_g - (pc - btn_r_s * 0.25)) ** 2 + (py_g - (pc - btn_r_s * 0.30)) ** 2) / (btn_r_s * 1.35)
+    btn_rgb = _interp_stops(
+        np.clip(g_dist, 0.0, 1.0),
+        ((0.0, (239, 234, 222)), (0.60, (203, 194, 172)), (1.0, (158, 149, 128))),
+    )
+    btn_m = p_dist <= btn_r_s
+    p_arr[btn_m, :3] = btn_rgb[btn_m]
+    p_arr[btn_m, 3] = 255
+    p_layer = Image.fromarray(p_arr, mode="RGBA")
+    pd = ImageDraw.Draw(p_layer)
+    # Rim & power glyph
+    pd.ellipse([(pc - btn_r_s, pc - btn_r_s), (pc + btn_r_s, pc + btn_r_s)], outline=(239, 233, 219, 210), width=2)
+    glyph_r = 6.8
+    pd.arc([(pc - glyph_r, pc - glyph_r), (pc + glyph_r, pc + glyph_r)], start=310, end=230, fill=(79, 74, 63, 255), width=2)
+    pd.line([(pc, pc - glyph_r - 1.5), (pc, pc - 1.0)], fill=(79, 74, 63, 255), width=2)
+    p_small = p_layer.resize((pr_box, pr_box), Image.LANCZOS)
+    img.alpha_composite(p_small, (int(round(pwr_cx - pr_box / 2.0)), int(round(pwr_cy - pr_box / 2.0))))
+
+    # Glowing Green Power LED + radial phosphor halo
+    halo_r = int(round(led_r * 3.8))
+    h_sz = halo_r * 2 + 1
+    ly_g, lx_g = np.mgrid[0:h_sz, 0:h_sz].astype(np.float32)
+    lc = halo_r
+    l_dist = np.sqrt((lx_g - lc) ** 2 + (ly_g - lc) ** 2)
+    halo_t = np.clip(l_dist / max(1.0, led_r * 3.4), 0.0, 1.0)
+    halo_a = np.interp(halo_t, [0.0, 0.45, 1.0], [160.0, 56.0, 0.0])
+    led_arr = np.zeros((h_sz, h_sz, 4), dtype=np.uint8)
+    led_arr[:, :, 0] = 68
+    led_arr[:, :, 1] = 245
+    led_arr[:, :, 2] = 52
+    led_arr[:, :, 3] = halo_a.astype(np.uint8)
+
+    # Dark LED bezel ring
+    ring_m = l_dist <= (led_r + 1.1)
+    led_arr[ring_m] = (89, 83, 70, 255)
+
+    # Bright phosphor green LED core
+    core_dist = np.sqrt((lx_g - (lc - led_r * 0.25)) ** 2 + (ly_g - (lc - led_r * 0.25)) ** 2) / max(1.0, led_r * 1.25)
+    core_rgb = _interp_stops(
+        np.clip(core_dist, 0.0, 1.0),
+        (
+            (0.00, (202, 255, 184)),
+            (0.35, (69, 245, 47)),
+            (0.78, (18, 163, 10)),
+            (1.00, (7, 77, 4)),
+        ),
+    )
+    core_m = l_dist <= led_r
+    led_arr[core_m, :3] = core_rgb[core_m]
+    led_arr[core_m, 3] = 255
+
+    # Tiny white specular glint
+    glint_dist = np.sqrt((lx_g - (lc - led_r * 0.30)) ** 2 + (ly_g - (lc - led_r * 0.30)) ** 2)
+    glint_m = glint_dist <= max(0.9, led_r * 0.28)
+    led_arr[glint_m] = (255, 255, 255, 220)
+
+    led_layer = Image.fromarray(led_arr, mode="RGBA")
+    img.alpha_composite(led_layer, (int(round(led_cx - halo_r)), int(round(led_cy - halo_r))))
     return img
+
+
+@functools.lru_cache(maxsize=32)
+def _render_crt_glass_overlay_pil(geo: CRTGeometry) -> Image.Image:
+    """Zero-dependency Pillow + NumPy curved CRT glass inner shadow & glare overlay."""
+    sw, sh, tr = geo.screen_w, geo.screen_h, geo.tube_r
+    yy = np.arange(sh, dtype=np.float32)[:, None]
+    xx = np.arange(sw, dtype=np.float32)[None, :]
+
+    # Subtle curved top-left glass glare sheen (matches SVG quadratic curve)
+    x_norm = xx / max(1.0, sw * 0.72)
+    y_norm = yy / max(1.0, sh * 0.42)
+    # Convex curve boundary: sqrt(x) + sqrt(y) <= 1 approximates Q(0.34, 0.22)
+    glare_curve = (x_norm + y_norm + 0.35 * x_norm * y_norm) <= 1.0
+    glare_t = np.clip((xx / max(1.0, sw * 0.65)) * 0.55 + (yy / max(1.0, sh * 0.85)) * 0.45, 0.0, 1.0)
+    glare_a = np.where(glare_curve, np.interp(glare_t, [0.0, 0.38, 1.0], [21.0, 8.0, 0.0]), 0.0)
+
+    # Inner bezel overhang shadows (top 18px, bottom 14px, left 14px, right 14px)
+    s_top = np.interp(yy, [0.0, 5.0, 18.0], [118.0, 36.0, 0.0])
+    s_bot = np.interp((sh - 1.0) - yy, [0.0, 5.0, 14.0], [88.0, 20.0, 0.0])
+    s_left = np.interp(xx, [0.0, 5.0, 14.0], [88.0, 20.0, 0.0])
+    s_right = np.interp((sw - 1.0) - xx, [0.0, 5.0, 14.0], [76.0, 18.0, 0.0])
+    shadow_a = np.maximum(np.maximum(s_top, s_bot), np.maximum(s_left, s_right))
+
+    # Composite glare (white) first, then dark inner overhang shadows
+    out = np.zeros((sh, sw, 4), dtype=np.uint8)
+    out[:, :, 0] = 255
+    out[:, :, 1] = 255
+    out[:, :, 2] = 255
+    out[:, :, 3] = glare_a.astype(np.uint8)
+    glass = Image.fromarray(out, mode="RGBA")
+
+    sh_arr = np.zeros((sh, sw, 4), dtype=np.uint8)
+    sh_arr[:, :, 3] = shadow_a.astype(np.uint8)
+    glass.alpha_composite(Image.fromarray(sh_arr, mode="RGBA"))
+
+    # Crisp dark tube seal rim
+    _draw_rounded_outline_aa(glass, 0, 0, sw, sh, tr, (8, 9, 12, 185), stroke=2)
+
+    # Clip to tube rounded aperture
+    tube_mask = np.asarray(_rounded_rect_alpha_mask(sw, sh, tr), dtype=np.float32) / 255.0
+    g_arr = np.asarray(glass, dtype=np.uint8).copy()
+    g_arr[:, :, 3] = (g_arr[:, :, 3].astype(np.float32) * tube_mask).astype(np.uint8)
+    return Image.fromarray(g_arr, mode="RGBA")
 
 
 @functools.lru_cache(maxsize=32)
@@ -630,11 +1134,11 @@ def composite_into_crt(screen_img: Image.Image, geo: CRTGeometry) -> Image.Image
     # Apply subtle CRT scanlines & vignette
     crt_screen = apply_crt_screen_effects(screen_img).convert("RGBA")
 
-    # Render CRT monitor outer shell from parametric SVG (or pure-PIL fallback)
+    # Render CRT monitor outer shell from parametric SVG (or 1:1 zero-dependency PIL+NumPy fallback)
     bezel_svg = build_crt_monitor_svg(geo)
     bezel_img = _rasterize_svg(bezel_svg, geo.total_w, geo.total_h)
     if bezel_img is None:
-        bezel_img = _render_crt_bezel_pil_fallback(geo)
+        bezel_img = _render_crt_bezel_pil_fallback(geo).copy()
     else:
         bezel_img = bezel_img.copy()
 
@@ -645,7 +1149,8 @@ def composite_into_crt(screen_img: Image.Image, geo: CRTGeometry) -> Image.Image
     # Composite translucent curved-glass inner shadow & specular glare overlay
     glass_svg = build_crt_glass_overlay_svg(geo)
     glass_img = _rasterize_svg(glass_svg, geo.screen_w, geo.screen_h)
-    if glass_img is not None:
-        bezel_img.alpha_composite(glass_img, (geo.screen_x, geo.screen_y))
+    if glass_img is None:
+        glass_img = _render_crt_glass_overlay_pil(geo)
+    bezel_img.alpha_composite(glass_img, (geo.screen_x, geo.screen_y))
 
     return bezel_img.convert("RGB")

@@ -377,12 +377,15 @@ class RenderingTests(unittest.TestCase):
         self.assertTrue(DEFAULT_SVG_ASSET_PATH.is_file())
         self.assertTrue(ET.fromstring(DEFAULT_SVG_ASSET_PATH.read_text(encoding="utf-8")).tag.endswith("svg"))
 
-        # Verify pure-PIL fallback when rsvg-convert is unavailable
+        # Verify zero-dependency PIL+NumPy CRT bezel & glass overlay when rsvg-convert is unavailable
         card = Card(title="Fallback Testi", subtitle="Ilman rsvg-convert").add_text("Sisältöä")
         with patch("bot.rendering.crt_monitor._rasterize_svg", return_value=None):
             raw = render_card(card)
         img = self._assert_valid_png(raw)
         self.assertEqual(img.width, 800)
+        # Outer desk corner stays dark while beige CRT chassis sits inside
+        self.assertLess(sum(img.getpixel((2, 2))[:3]), 120)
+        self.assertGreater(sum(img.getpixel((20, 20))[:3]), 450)
 
     def test_xp_visual_styles_and_no_crt_mode(self) -> None:
         """Verify Luna Blue, Olive, Silver themes and crt_enabled=False render cleanly."""
