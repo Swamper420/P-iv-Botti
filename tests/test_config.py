@@ -221,9 +221,11 @@ class ConfigTests(unittest.TestCase):
                 config = BotConfig.from_environment()
 
         self.assertEqual(config.rendering.theme, "xp")
-        self.assertEqual(config.rendering.card_width, 800)
+        self.assertEqual(config.rendering.card_width, 960)
         self.assertEqual(config.rendering.font_family, "auto")
         self.assertTrue(config.rendering.animated)
+        self.assertEqual(config.rendering.video_format, "mp4")
+        self.assertEqual(config.rendering.ffmpeg_path, "ffmpeg")
 
     def test_rendering_custom_config(self) -> None:
         env = {
@@ -232,6 +234,8 @@ class ConfigTests(unittest.TestCase):
             "RENDER_CARD_WIDTH": "1024",
             "RENDER_FONT_FAMILY": "hack",
             "RENDER_ANIMATED": "false",
+            "RENDER_VIDEO_FORMAT": "gif",
+            "RENDER_FFMPEG_PATH": "/usr/local/bin/ffmpeg",
         }
         with patch("bot.config._load_env_file"):
             with patch.dict(os.environ, env, clear=True):
@@ -241,6 +245,8 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config.rendering.card_width, 1024)
         self.assertEqual(config.rendering.font_family, "hack")
         self.assertFalse(config.rendering.animated)
+        self.assertEqual(config.rendering.video_format, "gif")
+        self.assertEqual(config.rendering.ffmpeg_path, "/usr/local/bin/ffmpeg")
 
     def test_invalid_rendering_width_raises_error(self) -> None:
         for invalid_val in ["100", "5000", "not_an_int"]:

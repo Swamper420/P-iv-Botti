@@ -1,6 +1,11 @@
 from __future__ import annotations
 
-from bot.rendering.animator import render_card_gif
+from bot.rendering.animator import (
+    RenderedVideo,
+    render_card_gif,
+    render_card_mp4,
+    render_card_video,
+)
 from bot.rendering.crt_monitor import (
     CRTCompositor,
     CRTGeometry,
@@ -59,6 +64,7 @@ __all__ = [
     "KeyValuesElement",
     "ProgressBarElement",
     "RangeBarElement",
+    "RenderedVideo",
     "SectionHeaderElement",
     "StatGridElement",
     "StatTile",
@@ -74,6 +80,8 @@ __all__ = [
     "compute_crt_geometry",
     "render_card",
     "render_card_gif",
+    "render_card_mp4",
+    "render_card_video",
     "render_table_card",
     "render_text_card",
     "theme_from_config",

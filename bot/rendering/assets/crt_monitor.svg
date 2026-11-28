@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="800" height="651" viewBox="0 0 800 651">
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="780" viewBox="0 0 960 780">
   <defs>
     <!-- Dark desk studio backdrop -->
     <radialGradient id="deskBg" cx="50%" cy="42%" r="72%">
@@ -100,115 +100,115 @@
   </defs>
 
   <!-- Studio desk backdrop -->
-  <rect x="0" y="0" width="800" height="651" fill="url(#deskBg)"/>
+  <rect x="0" y="0" width="960" height="780" fill="url(#deskBg)"/>
 
   <!-- Soft cast shadow under monitor stand -->
-  <ellipse cx="400.0" cy="648.0" rx="245.8" ry="6.0" fill="#000000" opacity="0.65"/>
+  <ellipse cx="480.0" cy="777.0" rx="294.6" ry="7.0" fill="#000000" opacity="0.65"/>
 
   <!-- Monitor swivel stand neck & base -->
-  <path d="M 259 627 L 541 627 L 533 637 L 267 637 Z" fill="url(#standNeck)"/>
-  <rect x="180" y="635" width="439" height="11" rx="4" fill="url(#standFoot)" stroke="#6e6656" stroke-width="1"/>
-  <line x1="186" y1="636.5" x2="613" y2="636.5" stroke="#ebe5d5" stroke-width="1" opacity="0.6"/>
+  <path d="M 311 752 L 649 752 L 641 763 L 319 763 Z" fill="url(#standNeck)"/>
+  <rect x="217" y="761" width="526" height="13" rx="4" fill="url(#standFoot)" stroke="#6e6656" stroke-width="1"/>
+  <line x1="223" y1="762.5" x2="737" y2="762.5" stroke="#ebe5d5" stroke-width="1" opacity="0.6"/>
 
   <!-- Drop shadow behind CRT chassis -->
-  <rect x="10" y="10" width="784" height="623" rx="16" fill="#000000" opacity="0.48"/>
+  <rect x="12" y="11" width="940" height="747" rx="19" fill="#000000" opacity="0.48"/>
 
   <!-- Main Beige CRT Monitor Chassis -->
-  <rect x="8" y="6" width="784" height="623" rx="16" fill="url(#beigeBody)" stroke="#6b6354" stroke-width="1.5"/>
-  <rect x="9" y="7" width="782" height="621" rx="15" fill="url(#bezelSheen)"/>
+  <rect x="10" y="7" width="940" height="747" rx="19" fill="url(#beigeBody)" stroke="#6b6354" stroke-width="1.5"/>
+  <rect x="11" y="8" width="938" height="745" rx="18" fill="url(#bezelSheen)"/>
 
   <!-- Top-left crisp molded plastic edge highlight -->
-  <path d="M 24 7.5 L 776 7.5" stroke="#f7f3e8" stroke-width="1.4" opacity="0.8"/>
-  <path d="M 9.5 22 L 9.5 613" stroke="#f0eadb" stroke-width="1.2" opacity="0.55"/>
+  <path d="M 29 8.5 L 931 8.5" stroke="#f7f3e8" stroke-width="1.4" opacity="0.8"/>
+  <path d="M 11.5 26 L 11.5 735" stroke="#f0eadb" stroke-width="1.2" opacity="0.55"/>
 
   <!-- Subtle outer molded fascia contour seam -->
-  <rect x="14" y="12" width="772" height="611" rx="12" fill="none" stroke="#9e9682" stroke-width="1" opacity="0.52"/>
-  <rect x="15" y="13" width="770" height="609" rx="11" fill="none" stroke="#f2ede0" stroke-width="0.9" opacity="0.55"/>
+  <rect x="16" y="13" width="928" height="735" rx="15" fill="none" stroke="#9e9682" stroke-width="1" opacity="0.52"/>
+  <rect x="17" y="14" width="926" height="733" rx="14" fill="none" stroke="#f2ede0" stroke-width="0.9" opacity="0.55"/>
 
   <!-- Subtle top ventilation grooves -->
-  <line x1="38" y1="13" x2="147" y2="13" stroke="#9e9581" stroke-width="1.2" stroke-linecap="round" opacity="0.65"/>
-    <line x1="38" y1="14.1" x2="147" y2="14.1" stroke="#f0ebdc" stroke-width="0.9" stroke-linecap="round" opacity="0.65"/>
-    <line x1="38" y1="16" x2="147" y2="16" stroke="#9e9581" stroke-width="1.2" stroke-linecap="round" opacity="0.65"/>
-    <line x1="38" y1="17.1" x2="147" y2="17.1" stroke="#f0ebdc" stroke-width="0.9" stroke-linecap="round" opacity="0.65"/>
-    <line x1="38" y1="19" x2="147" y2="19" stroke="#9e9581" stroke-width="1.2" stroke-linecap="round" opacity="0.65"/>
-    <line x1="38" y1="20.1" x2="147" y2="20.1" stroke="#f0ebdc" stroke-width="0.9" stroke-linecap="round" opacity="0.65"/>
-    <line x1="653" y1="13" x2="762" y2="13" stroke="#9e9581" stroke-width="1.2" stroke-linecap="round" opacity="0.65"/>
-    <line x1="653" y1="14.1" x2="762" y2="14.1" stroke="#f0ebdc" stroke-width="0.9" stroke-linecap="round" opacity="0.65"/>
-    <line x1="653" y1="16" x2="762" y2="16" stroke="#9e9581" stroke-width="1.2" stroke-linecap="round" opacity="0.65"/>
-    <line x1="653" y1="17.1" x2="762" y2="17.1" stroke="#f0ebdc" stroke-width="0.9" stroke-linecap="round" opacity="0.65"/>
-    <line x1="653" y1="19" x2="762" y2="19" stroke="#9e9581" stroke-width="1.2" stroke-linecap="round" opacity="0.65"/>
-    <line x1="653" y1="20.1" x2="762" y2="20.1" stroke="#f0ebdc" stroke-width="0.9" stroke-linecap="round" opacity="0.65"/>
+  <line x1="43" y1="16" x2="174" y2="16" stroke="#9e9581" stroke-width="1.2" stroke-linecap="round" opacity="0.65"/>
+    <line x1="43" y1="17.1" x2="174" y2="17.1" stroke="#f0ebdc" stroke-width="0.9" stroke-linecap="round" opacity="0.65"/>
+    <line x1="43" y1="19" x2="174" y2="19" stroke="#9e9581" stroke-width="1.2" stroke-linecap="round" opacity="0.65"/>
+    <line x1="43" y1="20.1" x2="174" y2="20.1" stroke="#f0ebdc" stroke-width="0.9" stroke-linecap="round" opacity="0.65"/>
+    <line x1="43" y1="22" x2="174" y2="22" stroke="#9e9581" stroke-width="1.2" stroke-linecap="round" opacity="0.65"/>
+    <line x1="43" y1="23.1" x2="174" y2="23.1" stroke="#f0ebdc" stroke-width="0.9" stroke-linecap="round" opacity="0.65"/>
+    <line x1="786" y1="16" x2="917" y2="16" stroke="#9e9581" stroke-width="1.2" stroke-linecap="round" opacity="0.65"/>
+    <line x1="786" y1="17.1" x2="917" y2="17.1" stroke="#f0ebdc" stroke-width="0.9" stroke-linecap="round" opacity="0.65"/>
+    <line x1="786" y1="19" x2="917" y2="19" stroke="#9e9581" stroke-width="1.2" stroke-linecap="round" opacity="0.65"/>
+    <line x1="786" y1="20.1" x2="917" y2="20.1" stroke="#f0ebdc" stroke-width="0.9" stroke-linecap="round" opacity="0.65"/>
+    <line x1="786" y1="22" x2="917" y2="22" stroke="#9e9581" stroke-width="1.2" stroke-linecap="round" opacity="0.65"/>
+    <line x1="786" y1="23.1" x2="917" y2="23.1" stroke="#f0ebdc" stroke-width="0.9" stroke-linecap="round" opacity="0.65"/>
 
   <!-- Deep 4-sided 3D chamfered recessed bezel sloping toward CRT glass -->
   <!-- Top slope -->
-  <polygon points="22,16 778,16 764,30 36,30" fill="url(#slopeTop)"/>
+  <polygon points="30,22 930,22 916,36 44,36" fill="url(#slopeTop)"/>
   <!-- Left slope -->
-  <polygon points="22,16 36,30 36,579 22,593" fill="url(#slopeLeft)"/>
+  <polygon points="30,22 44,36 44,694 30,708" fill="url(#slopeLeft)"/>
   <!-- Bottom slope -->
-  <polygon points="22,593 36,579 764,579 778,593" fill="url(#slopeBottom)"/>
+  <polygon points="30,708 44,694 916,694 930,708" fill="url(#slopeBottom)"/>
   <!-- Right slope -->
-  <polygon points="778,16 778,593 764,579 764,30" fill="url(#slopeRight)"/>
+  <polygon points="930,22 930,708 916,694 916,36" fill="url(#slopeRight)"/>
 
   <!-- Crisp chamfer crease lines -->
-  <rect x="22" y="16" width="756" height="577" rx="4" fill="none" stroke="#857c69" stroke-width="1" opacity="0.75"/>
-  <line x1="23" y1="594" x2="778" y2="594" stroke="#f4efe2" stroke-width="1.1" opacity="0.8"/>
-  <line x1="779" y1="17" x2="779" y2="593" stroke="#ebe5d5" stroke-width="1" opacity="0.7"/>
+  <rect x="30" y="22" width="900" height="686" rx="4" fill="none" stroke="#857c69" stroke-width="1" opacity="0.75"/>
+  <line x1="31" y1="709" x2="930" y2="709" stroke="#f4efe2" stroke-width="1.1" opacity="0.8"/>
+  <line x1="931" y1="23" x2="931" y2="708" stroke="#ebe5d5" stroke-width="1" opacity="0.7"/>
 
   <!-- Inner dark charcoal CRT tube gasket -->
-  <rect x="36" y="30" width="728" height="549" rx="13" fill="url(#tubeGasket)" stroke="#11100f" stroke-width="1.2"/>
+  <rect x="44" y="36" width="872" height="658" rx="15" fill="url(#tubeGasket)" stroke="#11100f" stroke-width="1.2"/>
 
   <!-- Dark CRT glass cavity (Windows XP screen gets composited here) -->
-  <rect x="42" y="36" width="716" height="537" rx="10" fill="#0a0c10"/>
+  <rect x="51" y="43" width="858" height="644" rx="12" fill="#0a0c10"/>
 
   <!-- === MONITOR CHIN DETAILS === -->
 
   <!-- Left: Vintage TCO'99-style compliance badge sticker -->
   <g>
-    <rect x="44.0" y="601.9" width="38" height="15" rx="2" fill="#e8e5da" stroke="#99917e" stroke-width="0.9"/>
-    <rect x="46.5" y="604.4" width="3.5" height="10" fill="#1b75bc"/>
-    <rect x="50.5" y="604.4" width="2.5" height="10" fill="#39b54a"/>
-    <text x="68.0" y="612.5" text-anchor="middle" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="7.2" font-weight="700" fill="#2d3138">TCO'99</text>
+    <rect x="53.0" y="721.7" width="38" height="15" rx="2" fill="#e8e5da" stroke="#99917e" stroke-width="0.9"/>
+    <rect x="55.5" y="724.2" width="3.5" height="10" fill="#1b75bc"/>
+    <rect x="59.5" y="724.2" width="2.5" height="10" fill="#39b54a"/>
+    <text x="77.0" y="732.3" text-anchor="middle" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="7.2" font-weight="700" fill="#2d3138">TCO'99</text>
   </g>
 
   <!-- Center: Embossed Metallic Brand Nameplate -->
   <g>
-    <rect x="335.0" y="598.4" width="130.0" height="22.0" rx="3" fill="url(#plateGrad)" stroke="#9a917d" stroke-width="0.9"/>
-    <line x1="338.0" y1="621.2" x2="462.0" y2="621.2" stroke="#f4efe2" stroke-width="0.9" opacity="0.8"/>
-    <text x="400.0" y="609.4" text-anchor="middle" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="10" font-weight="700" letter-spacing="2.2" fill="#f5f1e4" opacity="0.65">P-IV BOTTI</text>
-    <text x="400.0" y="608.7" text-anchor="middle" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="10" font-weight="700" letter-spacing="2.2" fill="#3a3730">P-IV BOTTI</text>
-    <text x="400.0" y="616.7" text-anchor="middle" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="7" font-weight="700" letter-spacing="1.4" fill="#635d50">TRINITRON XP-17</text>
+    <rect x="408.5" y="715.2" width="143.0" height="28.0" rx="3" fill="url(#plateGrad)" stroke="#9a917d" stroke-width="0.9"/>
+    <line x1="411.5" y1="744.0" x2="548.5" y2="744.0" stroke="#f4efe2" stroke-width="0.9" opacity="0.8"/>
+    <text x="480.0" y="729.2" text-anchor="middle" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="13" font-weight="700" letter-spacing="2.2" fill="#f5f1e4" opacity="0.65">P-IV BOTTI</text>
+    <text x="480.0" y="728.4" text-anchor="middle" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="13" font-weight="700" letter-spacing="2.2" fill="#3a3730">P-IV BOTTI</text>
+    <text x="480.0" y="738.4" text-anchor="middle" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="8" font-weight="700" letter-spacing="1.4" fill="#635d50">TRINITRON XP-17</text>
   </g>
 
   <!-- Right: Tactile OSD control buttons -->
   <g>
-    <rect x="632.8" y="601.9" width="16.0" height="9.0" rx="2.5" fill="#8b826f"/>
-    <rect x="633.8" y="602.9" width="14.0" height="7.0" rx="2" fill="url(#osdBtnGrad)" stroke="#f1ecde" stroke-width="0.6"/>
-    <text x="640.8" y="617.1" text-anchor="middle" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="6.0" font-weight="700" fill="#5e5749" letter-spacing="0.3">MENU</text>
-    <rect x="652.8" y="601.9" width="16.0" height="9.0" rx="2.5" fill="#8b826f"/>
-    <rect x="653.8" y="602.9" width="14.0" height="7.0" rx="2" fill="url(#osdBtnGrad)" stroke="#f1ecde" stroke-width="0.6"/>
-    <text x="660.8" y="617.1" text-anchor="middle" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="6.0" font-weight="700" fill="#5e5749" letter-spacing="0.3">-</text>
-    <rect x="672.8" y="601.9" width="16.0" height="9.0" rx="2.5" fill="#8b826f"/>
-    <rect x="673.8" y="602.9" width="14.0" height="7.0" rx="2" fill="url(#osdBtnGrad)" stroke="#f1ecde" stroke-width="0.6"/>
-    <text x="680.8" y="617.1" text-anchor="middle" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="6.0" font-weight="700" fill="#5e5749" letter-spacing="0.3">+</text>
-    <rect x="692.8" y="601.9" width="16.0" height="9.0" rx="2.5" fill="#8b826f"/>
-    <rect x="693.8" y="602.9" width="14.0" height="7.0" rx="2" fill="url(#osdBtnGrad)" stroke="#f1ecde" stroke-width="0.6"/>
-    <text x="700.8" y="617.1" text-anchor="middle" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="6.0" font-weight="700" fill="#5e5749" letter-spacing="0.3">AUTO</text>
+    <rect x="762.8" y="721.0" width="20.0" height="10.5" rx="2.5" fill="#8b826f"/>
+    <rect x="763.8" y="722.0" width="18.0" height="8.5" rx="2" fill="url(#osdBtnGrad)" stroke="#f1ecde" stroke-width="0.6"/>
+    <text x="772.8" y="737.7" text-anchor="middle" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="6.0" font-weight="700" fill="#5e5749" letter-spacing="0.3">MENU</text>
+    <rect x="786.8" y="721.0" width="20.0" height="10.5" rx="2.5" fill="#8b826f"/>
+    <rect x="787.8" y="722.0" width="18.0" height="8.5" rx="2" fill="url(#osdBtnGrad)" stroke="#f1ecde" stroke-width="0.6"/>
+    <text x="796.8" y="737.7" text-anchor="middle" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="6.0" font-weight="700" fill="#5e5749" letter-spacing="0.3">-</text>
+    <rect x="810.8" y="721.0" width="20.0" height="10.5" rx="2.5" fill="#8b826f"/>
+    <rect x="811.8" y="722.0" width="18.0" height="8.5" rx="2" fill="url(#osdBtnGrad)" stroke="#f1ecde" stroke-width="0.6"/>
+    <text x="820.8" y="737.7" text-anchor="middle" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="6.0" font-weight="700" fill="#5e5749" letter-spacing="0.3">+</text>
+    <rect x="834.8" y="721.0" width="20.0" height="10.5" rx="2.5" fill="#8b826f"/>
+    <rect x="835.8" y="722.0" width="18.0" height="8.5" rx="2" fill="url(#osdBtnGrad)" stroke="#f1ecde" stroke-width="0.6"/>
+    <text x="844.8" y="737.7" text-anchor="middle" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="6.0" font-weight="700" fill="#5e5749" letter-spacing="0.3">AUTO</text>
   </g>
 
   <!-- Right: Recessed circular Power Button -->
   <g>
-    <circle cx="730.6" cy="609.4" r="8.7" fill="#847b68"/>
-    <circle cx="730.6" cy="609.4" r="6.9" fill="url(#pwrBtnGrad)" stroke="#efe9db" stroke-width="0.8"/>
+    <circle cx="878.6" cy="729.2" r="10.6" fill="#847b68"/>
+    <circle cx="878.6" cy="729.2" r="8.8" fill="url(#pwrBtnGrad)" stroke="#efe9db" stroke-width="0.8"/>
     <!-- Tiny power glyph -->
-    <path d="M 728.0 607.6 A 3.4 3.4 0 1 0 733.2 607.6" fill="none" stroke="#4f4a3f" stroke-width="1.2" stroke-linecap="round"/>
-    <line x1="730.6" y1="605.5" x2="730.6" y2="608.8" stroke="#4f4a3f" stroke-width="1.2" stroke-linecap="round"/>
+    <path d="M 876.0 727.4 A 3.4 3.4 0 1 0 881.2 727.4" fill="none" stroke="#4f4a3f" stroke-width="1.2" stroke-linecap="round"/>
+    <line x1="878.6" y1="725.3" x2="878.6" y2="728.6" stroke="#4f4a3f" stroke-width="1.2" stroke-linecap="round"/>
   </g>
 
   <!-- Far Right: Glowing Green Power LED -->
   <g>
-    <circle cx="752.0" cy="609.4" r="11.7" fill="url(#ledHalo)"/>
-    <circle cx="752.0" cy="609.4" r="4.6" fill="#595346"/>
-    <circle cx="752.0" cy="609.4" r="3.5" fill="url(#ledCore)"/>
-    <circle cx="751.0" cy="608.4" r="1.0" fill="#ffffff" opacity="0.85"/>
+    <circle cx="903.0" cy="729.2" r="15.6" fill="url(#ledHalo)"/>
+    <circle cx="903.0" cy="729.2" r="5.7" fill="#595346"/>
+    <circle cx="903.0" cy="729.2" r="4.6" fill="url(#ledCore)"/>
+    <circle cx="901.6" cy="727.8" r="1.3" fill="#ffffff" opacity="0.85"/>
   </g>
 </svg>

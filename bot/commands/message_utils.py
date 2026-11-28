@@ -7,7 +7,7 @@ from pathlib import Path
 
 from telegram import InputFile, Update
 
-from bot.rendering.animator import render_card_gif
+from bot.rendering.animator import render_card_gif, render_card_video
 from bot.rendering.engine import render_card
 from bot.rendering.models import XP_THEME, Card, Theme
 
@@ -18,9 +18,14 @@ def _is_gif_bytes(data: bytes) -> bool:
     return data[:6] in (b"GIF87a", b"GIF89a")
 
 
-def _ensure_gif_filename(filename: str) -> str:
+def _is_mp4_bytes(data: bytes) -> bool:
+    return len(data) >= 8 and data[4:8] == b"ftyp"
+
+
+def _ensure_ext(filename: str, ext: str) -> str:
     stem = Path(filename).stem or "card"
-    return f"{stem}.gif"
+    clean_ext = ext if ext.startswith(".") else f".{ext}"
+    return f"{stem}{clean_ext}"
 
 
 def split_message(text: str, max_length: int = 5000) -> list[str]:
@@ -58,38 +63,60 @@ async def reply_with_image(
     filename: str = "card.png",
     max_reply_length: int = 5000,
     parse_mode: str | None = None,
+    *,
+    video_width: int | None = None,
+    video_height: int | None = None,
+    video_duration: int | None = None,
 ) -> None:
-    """Replies to update with an image or animated GIF.
+    """Replies to update with an MP4 video, animated GIF, or static image.
 
-    GIF payloads are delivered via Telegram ``reply_animation`` so they loop
-    inline; static images are delivered via ``reply_photo``. Falls back cleanly
-    to ``fallback_text`` on upload errors.
+    - MP4 payloads are delivered via ``reply_video(..., supports_streaming=True)``
+      so users get full 24-bit color + play/pause and timeline scrubbing.
+    - GIF payloads are delivered via ``reply_animation``.
+    - Static images are delivered via ``reply_photo``.
+    Falls back cleanly to ``fallback_text`` on upload errors.
     """
     message = update.effective_message
     if message is None:
         return
 
     if isinstance(image, (bytes, bytearray)):
-        raw_head = bytes(image[:6])
+        raw_head = bytes(image[:12])
         bio = BytesIO(image)
     else:
         bio = image
         bio.seek(0)
-        raw_head = bio.read(6)
+        raw_head = bio.read(12)
     bio.seek(0)
 
+    is_mp4 = _is_mp4_bytes(raw_head)
     is_gif = _is_gif_bytes(raw_head)
-    effective_name = _ensure_gif_filename(filename) if is_gif else filename
-    media_file = InputFile(bio, filename=effective_name)
 
     try:
-        if is_gif:
+        if is_mp4:
+            video_file = InputFile(bio, filename=_ensure_ext(filename, ".mp4"))
+            kwargs: dict[str, object] = {
+                "video": video_file,
+                "caption": caption,
+                "parse_mode": parse_mode,
+                "supports_streaming": True,
+            }
+            if video_width is not None:
+                kwargs["width"] = video_width
+            if video_height is not None:
+                kwargs["height"] = video_height
+            if video_duration is not None:
+                kwargs["duration"] = video_duration
+            await message.reply_video(**kwargs)
+        elif is_gif:
+            anim_file = InputFile(bio, filename=_ensure_ext(filename, ".gif"))
             await message.reply_animation(
-                animation=media_file, caption=caption, parse_mode=parse_mode
+                animation=anim_file, caption=caption, parse_mode=parse_mode
             )
         else:
+            photo_file = InputFile(bio, filename=filename)
             await message.reply_photo(
-                photo=media_file, caption=caption, parse_mode=parse_mode
+                photo=photo_file, caption=caption, parse_mode=parse_mode
             )
     except Exception as exc:
         LOGGER.warning("Failed to send media reply (%s). Falling back to text.", exc)
@@ -111,25 +138,56 @@ async def reply_with_card(
     theme: Theme | None = None,
     caption: str | None = None,
     fallback_text: str | None = None,
-    filename: str = "card.gif",
+    filename: str = "card.mp4",
     max_reply_length: int = 5000,
     parse_mode: str | None = None,
 ) -> None:
-    """Renders a card asynchronously (as an animated 4:3 CRT GIF by default) and replies."""
-    effective_theme = theme if theme is not None else XP_THEME
-    if effective_theme.animated:
-        img_bytes = await asyncio.to_thread(render_card_gif, card, effective_theme)
-        out_name = _ensure_gif_filename(filename)
-    else:
-        img_bytes = await asyncio.to_thread(render_card, card, effective_theme)
-        out_name = filename
+    """Renders a card asynchronously as an HD 4:3 Windows XP CRT video (MP4) and replies.
 
+    Automatically falls back to GIF if ``ffmpeg`` is unavailable, or static PNG
+    when ``animated=False`` / ``video_format="png"``.
+    """
+    effective_theme = theme if theme is not None else XP_THEME
+    fmt = (effective_theme.video_format or "mp4").strip().lower()
+    if not effective_theme.animated or fmt == "png":
+        img_bytes = await asyncio.to_thread(render_card, card, effective_theme)
+        await reply_with_image(
+            update=update,
+            image=img_bytes,
+            caption=caption,
+            fallback_text=fallback_text,
+            filename=_ensure_ext(filename, ".png"),
+            max_reply_length=max_reply_length,
+            parse_mode=parse_mode,
+        )
+        return
+
+    if fmt == "mp4":
+        try:
+            rendered = await asyncio.to_thread(render_card_video, card, effective_theme)
+            await reply_with_image(
+                update=update,
+                image=rendered.data,
+                caption=caption,
+                fallback_text=fallback_text,
+                filename=_ensure_ext(filename, ".mp4"),
+                max_reply_length=max_reply_length,
+                parse_mode=parse_mode,
+                video_width=rendered.width,
+                video_height=rendered.height,
+                video_duration=rendered.duration,
+            )
+            return
+        except Exception as exc:
+            LOGGER.warning("MP4 video render failed (%s); falling back to GIF.", exc)
+
+    gif_bytes = await asyncio.to_thread(render_card_gif, card, effective_theme)
     await reply_with_image(
         update=update,
-        image=img_bytes,
+        image=gif_bytes,
         caption=caption,
         fallback_text=fallback_text,
-        filename=out_name,
+        filename=_ensure_ext(filename, ".gif"),
         max_reply_length=max_reply_length,
         parse_mode=parse_mode,
     )

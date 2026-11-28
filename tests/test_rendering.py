@@ -36,6 +36,8 @@ from bot.rendering import (
     compute_crt_geometry,
     render_card,
     render_card_gif,
+    render_card_mp4,
+    render_card_video,
     render_table_card,
     render_text_card,
     theme_from_config,
@@ -63,7 +65,7 @@ class RenderingTests(unittest.TestCase):
             footer="Päivitetty 18:25",
         )
         img = self._assert_valid_png(raw_bytes)
-        self.assertEqual(img.width, 800)
+        self.assertEqual(img.width, 960)
 
     def test_render_text_card_with_code_block(self) -> None:
         text = "Tässä on komento:\n```\n!mine stats bedrock-1\n```\nJa toinen huomio."
@@ -87,7 +89,7 @@ class RenderingTests(unittest.TestCase):
             badge_color="yellow",
         )
         img = self._assert_valid_png(raw_bytes)
-        self.assertEqual(img.width, 800)
+        self.assertEqual(img.width, 960)
 
     def test_render_card_with_all_elements(self) -> None:
         card = (
@@ -116,7 +118,7 @@ class RenderingTests(unittest.TestCase):
 
         raw_bytes = render_card(card)
         img = self._assert_valid_png(raw_bytes)
-        self.assertEqual(img.width, 800)
+        self.assertEqual(img.width, 960)
         self.assertGreater(img.height, 300)
 
     def test_custom_theme(self) -> None:
@@ -174,7 +176,7 @@ class RenderingTests(unittest.TestCase):
         )
         raw_bytes = render_card(card)
         img = self._assert_valid_png(raw_bytes)
-        self.assertEqual(img.width, 800)
+        self.assertEqual(img.width, 960)
 
     def test_keyvalues_and_codeblock_overflow(self) -> None:
         """Verify key-values and code blocks truncate gracefully on overflow."""
@@ -192,7 +194,7 @@ class RenderingTests(unittest.TestCase):
         )
         raw_bytes = render_card(card)
         img = self._assert_valid_png(raw_bytes)
-        self.assertEqual(img.width, 800)
+        self.assertEqual(img.width, 960)
 
     def test_text_element_max_lines_and_card_max_height(self) -> None:
         """Verify TextElement max_lines and Card max_height constraints."""
@@ -223,7 +225,7 @@ class RenderingTests(unittest.TestCase):
         )
         raw_bytes = render_card(card)
         img = self._assert_valid_png(raw_bytes)
-        self.assertEqual(img.width, 800)
+        self.assertEqual(img.width, 960)
         self.assertGreater(img.height, 500)
 
     def test_image_element_tall_photo_respects_max_height(self) -> None:
@@ -232,7 +234,7 @@ class RenderingTests(unittest.TestCase):
         card = Card(title="Pitkä kuva").add_image(tall_bytes, max_height=300)
         raw_bytes = render_card(card)
         img = self._assert_valid_png(raw_bytes)
-        geo = compute_crt_4_3_geometry(800)
+        geo = compute_crt_4_3_geometry(960)
         self.assertEqual(img.width, geo.total_w)
         self.assertEqual(img.height, geo.total_h)
 
@@ -259,7 +261,7 @@ class RenderingTests(unittest.TestCase):
             )
             raw_bytes = render_card(card)
             img = self._assert_valid_png(raw_bytes)
-            self.assertEqual(img.width, 800)
+            self.assertEqual(img.width, 960)
 
     def test_image_grid_caps_at_four(self) -> None:
         """More than 4 images must be capped to a 2x2 grid."""
@@ -267,7 +269,7 @@ class RenderingTests(unittest.TestCase):
         card = Card(title="Paljon").add_image_grid(imgs, labels=[str(i + 1) for i in range(6)])
         raw_bytes = render_card(card)
         img = self._assert_valid_png(raw_bytes)
-        self.assertEqual(img.width, 800)
+        self.assertEqual(img.width, 960)
         # 2 rows of capped cells stay compact (well below 3-row height).
         self.assertLess(img.height, 900)
 
@@ -349,7 +351,7 @@ class RenderingTests(unittest.TestCase):
             raw_bytes = render_card(card)
             mock_rounded.assert_not_called()
         img = self._assert_valid_png(raw_bytes)
-        self.assertEqual(img.width, 800)
+        self.assertEqual(img.width, 960)
         self.assertGreater(img.height, 600)
 
     def test_theme_from_config(self) -> None:
@@ -385,7 +387,7 @@ class RenderingTests(unittest.TestCase):
         with patch("bot.rendering.crt_monitor._rasterize_svg", return_value=None):
             raw = render_card(card)
         img = self._assert_valid_png(raw)
-        self.assertEqual(img.width, 800)
+        self.assertEqual(img.width, 960)
         # Outer desk corner stays dark while beige CRT chassis sits inside
         self.assertLess(sum(img.getpixel((2, 2))[:3]), 120)
         self.assertGreater(sum(img.getpixel((20, 20))[:3]), 450)
@@ -400,10 +402,10 @@ class RenderingTests(unittest.TestCase):
         )
         for style in ("luna_blue", "olive", "silver"):
             img = self._assert_valid_png(render_card(card, theme=Theme(xp_style=style)))
-            self.assertEqual(img.width, 800)
+            self.assertEqual(img.width, 960)
 
         no_crt = self._assert_valid_png(render_card(card, theme=Theme(crt_enabled=False)))
-        self.assertEqual(no_crt.width, 800)
+        self.assertEqual(no_crt.width, 960)
         self.assertIs(DARK_THEME, XP_THEME)
 
     def test_light_surface_contrast_adaptation(self) -> None:
@@ -416,7 +418,7 @@ class RenderingTests(unittest.TestCase):
 
     def test_crt_monitor_is_always_4_3(self) -> None:
         """All default cards render inside a fixed 4:3 CRT monitor regardless of content length."""
-        geo = compute_crt_4_3_geometry(800)
+        geo = compute_crt_4_3_geometry(960)
         self.assertAlmostEqual(geo.screen_w / geo.screen_h, 4.0 / 3.0, places=2)
 
         short_card = Card(title="Lyhyt").add_text("Hei")
@@ -431,7 +433,7 @@ class RenderingTests(unittest.TestCase):
 
     def test_render_card_gif_short_scroll_and_gallery(self) -> None:
         """Animated GIFs render cleanly for short, scrollable, and multi-photo gallery cards."""
-        geo = compute_crt_4_3_geometry(800)
+        geo = compute_crt_4_3_geometry(960)
 
         # 1. Short living desktop card
         short_card = Card(title="Lyhyt", footer="XP").add_code_block("dir")
@@ -462,13 +464,42 @@ class RenderingTests(unittest.TestCase):
             Card(title="Helsinki, FI", subtitle="Kaisaniemi", footer="Sää")
             .add_hero("-4.2°C", "Lumisadetta", icon="snow")
             .add_image_grid(imgs, labels=["1", "2", "3"], caption="3 kulmaa")
-            .add_stat_grid([StatTile("Tuuli", "5 m/s"), StatTile("Kosteus", "80%")], columns=2)
+            .add_section("MITTARIT")
+            .add_stat_grid([StatTile("Tuuli", "5 m/s", subtext="Lounas"), StatTile("Kosteus", "80%", subtext="Normaali")], columns=2)
+            .add_range_bar("Päivänvalo", 0.5, "08:50", "15:20", current_label="6 h 30 min")
         )
         gallery_gif = render_card_gif(gallery_card)
         self.assertTrue(gallery_gif[:6] in (b"GIF87a", b"GIF89a"))
         with Image.open(BytesIO(gallery_gif)) as im:
             self.assertEqual(im.size, (geo.total_w, geo.total_h))
             self.assertGreater(getattr(im, "n_frames", 1), 15)
+
+    def test_render_card_video_produces_valid_hd_mp4(self) -> None:
+        """H.264 MP4 video renderer produces valid streaming MP4 with even 4:3 HD dimensions."""
+        geo = compute_crt_4_3_geometry(960)
+        self.assertEqual(geo.total_w % 2, 0)
+        self.assertEqual(geo.total_h % 2, 0)
+
+        card = (
+            Card(title="HD Video Testi", subtitle="960px 4:3 CRT", footer="P-iv-Botti")
+            .set_badge("HD", BadgeColor.GREEN)
+            .add_table(
+                headers=["Pelaaja", "Pisteet"],
+                rows=[[f"Pelaaja {i}", str(i * 10)] for i in range(18)],
+            )
+            .add_code_block("echo Windows XP HD")
+        )
+        vid = render_card_video(card)
+        self.assertEqual(vid.width, geo.total_w)
+        self.assertEqual(vid.height, geo.total_h)
+        self.assertGreaterEqual(vid.duration, 2)
+        self.assertEqual(vid.data[4:8], b"ftyp")
+
+        mp4_bytes = render_card_mp4(Card(title="Lyhyt MP4").add_text("Hei"))
+        self.assertEqual(mp4_bytes[4:8], b"ftyp")
+
+        with self.assertRaises(RuntimeError):
+            render_card_video(card, ffmpeg_path="/nonexistent/ffmpeg-missing")
 
     def test_sanitize_for_pil_and_icons(self) -> None:
         self.assertEqual(sanitize_for_pil("⚠️ Sää 🌡️ Lämpö -4.2°C • Tampere"), "Sää Lämpö -4.2°C • Tampere")

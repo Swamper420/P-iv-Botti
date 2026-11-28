@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import unittest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from bot.commands.message_utils import (
     reply_in_chunks,
@@ -64,6 +64,34 @@ class MessageUtilsTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RuntimeError):
             await reply_with_image(update, dummy_png)
 
+    async def test_reply_with_image_routes_mp4_to_video(self) -> None:
+        update = MagicMock()
+        update.effective_message.reply_video = AsyncMock()
+        update.effective_message.reply_animation = AsyncMock()
+        update.effective_message.reply_photo = AsyncMock()
+
+        dummy_mp4 = b"\x00\x00\x00\x20ftypisomfake_mp4_data"
+        await reply_with_image(
+            update,
+            dummy_mp4,
+            caption="Video",
+            filename="test.png",
+            video_width=960,
+            video_height=780,
+            video_duration=6,
+        )
+
+        update.effective_message.reply_video.assert_awaited_once()
+        update.effective_message.reply_animation.assert_not_awaited()
+        update.effective_message.reply_photo.assert_not_awaited()
+        call_kwargs = update.effective_message.reply_video.call_args.kwargs
+        self.assertEqual(call_kwargs["caption"], "Video")
+        self.assertEqual(call_kwargs["video"].filename, "test.mp4")
+        self.assertTrue(call_kwargs["supports_streaming"])
+        self.assertEqual(call_kwargs["width"], 960)
+        self.assertEqual(call_kwargs["height"], 780)
+        self.assertEqual(call_kwargs["duration"], 6)
+
     async def test_reply_with_image_routes_gif_to_animation(self) -> None:
         update = MagicMock()
         update.effective_message.reply_animation = AsyncMock()
@@ -78,19 +106,40 @@ class MessageUtilsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(call_kwargs["caption"], "Anim")
         self.assertEqual(call_kwargs["animation"].filename, "test.gif")
 
-    async def test_reply_with_card(self) -> None:
+    async def test_reply_with_card_sends_mp4_video_by_default(self) -> None:
         update = MagicMock()
+        update.effective_message.reply_video = AsyncMock()
         update.effective_message.reply_animation = AsyncMock()
         update.effective_message.reply_photo = AsyncMock()
 
         card = Card(title="Testikortti").add_text("Sisältöä")
         await reply_with_card(update, card, caption="Otsikko")
 
-        update.effective_message.reply_animation.assert_awaited_once()
+        update.effective_message.reply_video.assert_awaited_once()
+        update.effective_message.reply_animation.assert_not_awaited()
         update.effective_message.reply_photo.assert_not_awaited()
+        call_kwargs = update.effective_message.reply_video.call_args.kwargs
+        self.assertTrue(call_kwargs["supports_streaming"])
+        self.assertEqual(call_kwargs["width"], 960)
+
+    async def test_reply_with_card_falls_back_to_gif_if_ffmpeg_fails(self) -> None:
+        update = MagicMock()
+        update.effective_message.reply_video = AsyncMock()
+        update.effective_message.reply_animation = AsyncMock()
+
+        card = Card(title="Fallback").add_text("Sisältöä")
+        with patch(
+            "bot.commands.message_utils.render_card_video",
+            side_effect=RuntimeError("ffmpeg missing"),
+        ):
+            await reply_with_card(update, card, caption="Otsikko")
+
+        update.effective_message.reply_video.assert_not_awaited()
+        update.effective_message.reply_animation.assert_awaited_once()
 
     async def test_reply_with_card_static_png_when_not_animated(self) -> None:
         update = MagicMock()
+        update.effective_message.reply_video = AsyncMock()
         update.effective_message.reply_animation = AsyncMock()
         update.effective_message.reply_photo = AsyncMock()
 
@@ -98,6 +147,7 @@ class MessageUtilsTests(unittest.IsolatedAsyncioTestCase):
         await reply_with_card(update, card, theme=Theme(animated=False), filename="static.png")
 
         update.effective_message.reply_photo.assert_awaited_once()
+        update.effective_message.reply_video.assert_not_awaited()
         update.effective_message.reply_animation.assert_not_awaited()
 
 

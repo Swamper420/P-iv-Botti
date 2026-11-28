@@ -11,13 +11,31 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from io import BytesIO
+import logging
 import math
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
 
 from PIL import Image
 
 from bot.rendering.crt_monitor import CRTCompositor
 from bot.rendering.engine import CardRenderer, DesktopScene
 from bot.rendering.models import XP_THEME, Card, Theme
+
+LOGGER = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class RenderedVideo:
+    """Encoded video payload with exact dimensions and duration for Telegram reply_video."""
+
+    data: bytes
+    width: int
+    height: int
+    duration: int
+    mime_type: str = "video/mp4"
 
 
 @dataclass(frozen=True)
@@ -144,9 +162,22 @@ def _add_scroll_drag(
 def _build_storyboard(
     scene: DesktopScene,
     gallery_rects: dict[str, tuple[int, int, int, int]],
+    *,
+    smooth_video: bool = False,
 ) -> list[_Keyframe]:
-    """Build a natural, readable keyframe sequence for the given 4:3 Windows XP desktop scene."""
+    """Build a natural, readable keyframe sequence for the given 4:3 Windows XP desktop scene.
+
+    When ``smooth_video=True`` (for 24fps H.264 MP4), motion segments use finer
+    42ms steps for silky-smooth cursor glides and scrollbar dragging.
+    """
     frames: list[_Keyframe] = []
+    glide_steps = 8 if smooth_video else 4
+    glide_ms = 42 if smooth_video else 70
+    drag_steps_single = 20 if smooth_video else 10
+    drag_steps_multi = 15 if smooth_video else 8
+    drag_ms = 42 if smooth_video else 75
+    return_steps = 14 if smooth_video else 8
+    return_ms = 42 if smooth_video else 65
 
     rest_pos = (
         scene.win_x + int(scene.win_w * 0.72),
@@ -169,7 +200,7 @@ def _build_storyboard(
         # 1. Opening hold on Photo 1
         frames.append(
             _Keyframe(
-                duration_ms=1300,
+                duration_ms=1350,
                 scroll_y=gallery_scroll,
                 photo_index=0,
                 cursor_pos=rest_pos,
@@ -184,8 +215,8 @@ def _build_storyboard(
             frames,
             rest_pos,
             next_screen_pt,
-            steps=4,
-            step_ms=70,
+            steps=glide_steps,
+            step_ms=glide_ms,
             scroll_y=gallery_scroll,
             photo_index=0,
             start_kind="arrow",
@@ -196,7 +227,6 @@ def _build_storyboard(
         # 3. Click through every remaining camera angle (1 -> 2 -> ... -> N-1)
         for next_idx in range(1, scene.gallery_count):
             cur_idx = next_idx - 1
-            # Hover glow on '>' button
             frames.append(
                 _Keyframe(
                     duration_ms=160,
@@ -209,10 +239,9 @@ def _build_storyboard(
                     net_tx=True,
                 )
             )
-            # Click down on '>' button
             frames.append(
                 _Keyframe(
-                    duration_ms=120,
+                    duration_ms=125,
                     scroll_y=gallery_scroll,
                     photo_index=cur_idx,
                     gallery_pressed="next",
@@ -222,10 +251,9 @@ def _build_storyboard(
                     net_tx=True,
                 )
             )
-            # New photo appears & holds for viewing
             frames.append(
                 _Keyframe(
-                    duration_ms=1450,
+                    duration_ms=1550,
                     scroll_y=gallery_scroll,
                     photo_index=next_idx,
                     gallery_hover="next",
@@ -246,8 +274,8 @@ def _build_storyboard(
                 frames,
                 cur_cursor,
                 thumb_top_pt,
-                steps=4,
-                step_ms=70,
+                steps=glide_steps,
+                step_ms=glide_ms,
                 scroll_y=gallery_scroll,
                 photo_index=last_photo,
                 start_kind="arrow",
@@ -267,7 +295,6 @@ def _build_storyboard(
                 )
             )
 
-            # Scroll smoothly down to bottom (split into 2 stops if very tall)
             rem = scene.max_scroll - gallery_scroll
             stops = 2 if rem > scene.viewport_h * 0.95 else 1
             prev_y = gallery_scroll
@@ -278,15 +305,15 @@ def _build_storyboard(
                     scene,
                     prev_y,
                     target_y,
-                    steps=9,
-                    step_ms=75,
+                    steps=drag_steps_multi if stops > 1 else drag_steps_single,
+                    step_ms=drag_ms,
                     photo_index=last_photo,
                     tick_offset=20 + s * 10,
                 )
                 stop_pt = _scrollbar_thumb_center(scene, target_y)
                 frames.append(
                     _Keyframe(
-                        duration_ms=1800,
+                        duration_ms=2000,
                         scroll_y=target_y,
                         photo_index=last_photo,
                         scrollbar_hover=True,
@@ -298,21 +325,19 @@ def _build_storyboard(
                 )
                 prev_y = target_y
 
-            # Smooth scroll back up to top for clean loop
             _add_scroll_drag(
                 frames,
                 scene,
                 scene.max_scroll,
                 gallery_scroll,
-                steps=7,
-                step_ms=65,
+                steps=return_steps,
+                step_ms=return_ms,
                 photo_index=last_photo,
                 tick_offset=60,
             )
-            # Click back to photo 0 cleanly on loop
             frames.append(
                 _Keyframe(
-                    duration_ms=260,
+                    duration_ms=300,
                     scroll_y=gallery_scroll,
                     photo_index=0,
                     cursor_pos=rest_pos,
@@ -322,10 +347,9 @@ def _build_storyboard(
                 )
             )
         else:
-            # Wrap back to photo 1 with one last click on '>'
             frames.append(
                 _Keyframe(
-                    duration_ms=120,
+                    duration_ms=125,
                     scroll_y=gallery_scroll,
                     photo_index=last_photo,
                     gallery_pressed="next",
@@ -338,10 +362,9 @@ def _build_storyboard(
         return frames
 
     if scene.scrollable:
-        # 1. Opening hold at top (split into 2 frames for blinking tray icon & cmd cursor)
         frames.append(
             _Keyframe(
-                duration_ms=850,
+                duration_ms=900,
                 scroll_y=0,
                 cursor_pos=rest_pos,
                 cursor_kind="arrow",
@@ -352,7 +375,7 @@ def _build_storyboard(
         )
         frames.append(
             _Keyframe(
-                duration_ms=850,
+                duration_ms=900,
                 scroll_y=0,
                 cursor_pos=rest_pos,
                 cursor_kind="arrow",
@@ -362,19 +385,17 @@ def _build_storyboard(
             )
         )
 
-        # 2. Glide XP mouse cursor smoothly onto the Luna scrollbar thumb
         thumb_start = _scrollbar_thumb_center(scene, 0)
         _add_cursor_glide(
             frames,
             rest_pos,
             thumb_start,
-            steps=5,
-            step_ms=70,
+            steps=glide_steps + 1,
+            step_ms=glide_ms,
             scroll_y=0,
             photo_index=0,
             tick_offset=2,
         )
-        # Hover highlight on thumb
         frames.append(
             _Keyframe(
                 duration_ms=140,
@@ -388,23 +409,22 @@ def _build_storyboard(
             )
         )
 
-        # 3. Scroll smoothly across readable page stops
         num_stops = min(4, max(1, int(math.ceil(scene.max_scroll / max(1.0, scene.viewport_h * 0.85)))))
         prev_y = 0
         for s in range(1, num_stops + 1):
             target_y = int(round(scene.max_scroll * (s / num_stops)))
-            drag_steps = 10 if num_stops == 1 else 8
+            drag_steps = drag_steps_single if num_stops == 1 else drag_steps_multi
             _add_scroll_drag(
                 frames,
                 scene,
                 prev_y,
                 target_y,
                 steps=drag_steps,
-                step_ms=75,
+                step_ms=drag_ms,
                 tick_offset=10 * s,
             )
             stop_pt = _scrollbar_thumb_center(scene, target_y)
-            hold_ms = 2200 if s == num_stops else 1700
+            hold_ms = 2300 if s == num_stops else 1800
             frames.append(
                 _Keyframe(
                     duration_ms=hold_ms // 2,
@@ -431,19 +451,18 @@ def _build_storyboard(
             )
             prev_y = target_y
 
-        # 4. Smoothly drag scrollbar back to top for seamless infinite loop
         _add_scroll_drag(
             frames,
             scene,
             scene.max_scroll,
             0,
-            steps=8,
-            step_ms=65,
+            steps=return_steps,
+            step_ms=return_ms,
             tick_offset=70,
         )
         frames.append(
             _Keyframe(
-                duration_ms=150,
+                duration_ms=200,
                 scroll_y=0,
                 scrollbar_hover=False,
                 cursor_pos=thumb_start,
@@ -455,8 +474,8 @@ def _build_storyboard(
         )
         return frames
 
-    # Compact floating desktop card: calm, lightweight living XP desktop loop!
-    start_pos = (max(scene.win_x + 28, rest_pos[0] - 28), max(scene.win_y + 42, rest_pos[1] - 18))
+    # Compact floating desktop card: calm living XP desktop loop!
+    start_pos = (max(scene.win_x + 28, rest_pos[0] - 32), max(scene.win_y + 42, rest_pos[1] - 20))
     frames.append(
         _Keyframe(
             duration_ms=650,
@@ -470,13 +489,12 @@ def _build_storyboard(
         frames,
         start_pos,
         rest_pos,
-        steps=3,
-        step_ms=80,
+        steps=6 if smooth_video else 3,
+        step_ms=glide_ms if smooth_video else 80,
         scroll_y=0,
         photo_index=0,
         tick_offset=1,
     )
-    # Calm living idle frames (blinking tray network monitors + cmd cursor)
     idle_states = (
         (650, True, True, True),
         (650, False, True, False),
@@ -573,19 +591,23 @@ def _quantize_frames_clean(
     return p_frames
 
 
-def render_card_gif(card: Card, theme: Theme = XP_THEME) -> bytes:
-    """Render a Card as an animated 4:3 Windows XP Luna desktop inside a CRT monitor (GIF bytes)."""
+def _render_rgb_keyframes(
+    card: Card,
+    theme: Theme,
+    *,
+    smooth_video: bool = False,
+) -> tuple[DesktopScene, list[Image.Image], list[int]]:
+    """Render all storyboard keyframes as crisp 24-bit RGB images + durations (ms)."""
     renderer = CardRenderer(card, theme)
     scene = renderer.build_scene()
 
-    # Render initial body canvas (photo 0) to discover exact Picture & Fax Viewer button coordinates
     body_cache: dict[tuple[int, str | None, str | None, bool], Image.Image] = {}
     body0, gallery_rects = renderer.render_body_canvas(
         scene, photo_index=0, cmd_cursor_on=True
     )
     body_cache[(0, None, None, True)] = body0
 
-    keyframes = _build_storyboard(scene, gallery_rects)
+    keyframes = _build_storyboard(scene, gallery_rects, smooth_video=smooth_video)
     compositor = CRTCompositor(scene.geo) if scene.crt_enabled else None
 
     rgb_frames: list[Image.Image] = []
@@ -619,6 +641,147 @@ def render_card_gif(card: Card, theme: Theme = XP_THEME) -> bytes:
         frame_rgb = compositor.composite_frame(screen_img) if compositor is not None else screen_img
         rgb_frames.append(frame_rgb)
         durations.append(max(40, int(kf.duration_ms)))
+
+    return scene, rgb_frames, durations
+
+
+def _ensure_even_rgb(frame: Image.Image) -> Image.Image:
+    w, h = frame.size
+    ew = w - (w % 2)
+    eh = h - (h % 2)
+    if (ew, eh) == (w, h):
+        return frame
+    return frame.crop((0, 0, ew, eh))
+
+
+def _resolve_ffmpeg(ffmpeg_path: str | None) -> str | None:
+    candidate = (ffmpeg_path or "ffmpeg").strip() or "ffmpeg"
+    if Path(candidate).is_file():
+        return candidate
+    return shutil.which(candidate)
+
+
+def render_card_video(
+    card: Card,
+    theme: Theme = XP_THEME,
+    *,
+    fps: int = 24,
+    crf: int = 17,
+    ffmpeg_path: str | None = None,
+) -> RenderedVideo:
+    """Render a Card as a full 24-bit color H.264 MP4 video of a 4:3 Windows XP CRT desktop.
+
+    Produces a streaming-ready (`+faststart`, `yuv420p`) MP4 suitable for Telegram
+    `reply_video` with play/pause and timeline scrubbing.
+    """
+    ffmpeg_bin = _resolve_ffmpeg(ffmpeg_path or getattr(theme, "ffmpeg_path", "ffmpeg"))
+    if not ffmpeg_bin:
+        raise RuntimeError("ffmpeg binary not found for MP4 video rendering")
+
+    eff_fps = max(12, min(60, int(fps)))
+    _scene, rgb_frames, durations = _render_rgb_keyframes(card, theme, smooth_video=True)
+    if not rgb_frames:
+        raise RuntimeError("No frames generated for video")
+
+    first = _ensure_even_rgb(rgb_frames[0])
+    w, h = first.size
+
+    with tempfile.TemporaryDirectory(prefix="piv_xp_vid_") as tmpdir:
+        out_path = str(Path(tmpdir) / "card.mp4")
+        cmd = [
+            ffmpeg_bin,
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-s",
+            f"{w}x{h}",
+            "-r",
+            str(eff_fps),
+            "-i",
+            "pipe:0",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "fast",
+            "-crf",
+            str(crf),
+            "-pix_fmt",
+            "yuv420p",
+            "-profile:v",
+            "high",
+            "-level",
+            "4.0",
+            "-movflags",
+            "+faststart",
+            "-an",
+            "-f",
+            "mp4",
+            out_path,
+        ]
+
+        with subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        ) as proc:
+            assert proc.stdin is not None
+            total_out_frames = 0
+            try:
+                for idx, (frame, dur_ms) in enumerate(zip(rgb_frames, durations)):
+                    im = first if idx == 0 else _ensure_even_rgb(frame)
+                    raw = im.convert("RGB").tobytes()
+                    repeat = max(1, int(round(dur_ms * eff_fps / 1000.0)))
+                    for _ in range(repeat):
+                        proc.stdin.write(raw)
+                    total_out_frames += repeat
+            except BrokenPipeError:
+                pass
+            finally:
+                try:
+                    proc.stdin.close()
+                except Exception:
+                    pass
+
+            stderr_bytes = proc.stderr.read() if proc.stderr is not None else b""
+            ret = proc.wait(timeout=60)
+            if ret != 0:
+                err_txt = stderr_bytes.decode("utf-8", errors="replace").strip()
+                raise RuntimeError(f"ffmpeg MP4 encode failed (exit {ret}): {err_txt}")
+
+        mp4_bytes = Path(out_path).read_bytes()
+
+    duration_sec = max(1, int(round(total_out_frames / eff_fps)))
+    return RenderedVideo(
+        data=mp4_bytes,
+        width=w,
+        height=h,
+        duration=duration_sec,
+        mime_type="video/mp4",
+    )
+
+
+def render_card_mp4(
+    card: Card,
+    theme: Theme = XP_THEME,
+    *,
+    fps: int = 24,
+    crf: int = 17,
+    ffmpeg_path: str | None = None,
+) -> bytes:
+    """Convenience wrapper returning raw H.264 MP4 bytes for a 4:3 Windows XP CRT card."""
+    return render_card_video(
+        card, theme, fps=fps, crf=crf, ffmpeg_path=ffmpeg_path
+    ).data
+
+
+def render_card_gif(card: Card, theme: Theme = XP_THEME) -> bytes:
+    """Render a Card as an animated 4:3 Windows XP Luna desktop inside a CRT monitor (GIF bytes)."""
+    scene, rgb_frames, durations = _render_rgb_keyframes(card, theme, smooth_video=False)
 
     # Quantize all frames against one shared palette so the static CRT bezel stays rock-solid
     # with zero dither shimmer and tiny delta-optimized GIF file size!

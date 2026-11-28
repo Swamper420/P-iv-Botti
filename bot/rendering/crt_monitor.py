@@ -84,6 +84,8 @@ def compute_crt_geometry(
     aspect ratio (``screen_h = round(screen_w * 3 / 4)``).
     """
     w = max(300, int(total_w))
+    if w % 2 == 1:
+        w -= 1
     scale = max(0.55, min(1.35, w / 800.0))
 
     desk_x = max(5, int(round(8 * scale)))
@@ -126,6 +128,14 @@ def compute_crt_geometry(
 
     body_h = bezel_top + eff_screen_h + bezel_bottom
     total_h = desk_top + body_h + stand_h + desk_bot
+    # Keep total_h even for H.264 yuv420p video encoding compatibility
+    if total_h % 2 == 1:
+        if max_total_h is not None and total_h >= int(max_total_h):
+            eff_screen_h = max(80, eff_screen_h - 1)
+        else:
+            eff_screen_h += 1
+        body_h = bezel_top + eff_screen_h + bezel_bottom
+        total_h = desk_top + body_h + stand_h + desk_bot
 
     return CRTGeometry(
         total_w=w,

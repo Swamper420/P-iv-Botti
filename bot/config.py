@@ -259,9 +259,11 @@ class MumbleConfig:
 @dataclass(frozen=True)
 class RenderingConfig:
     theme: str = "xp"
-    card_width: int = 800
+    card_width: int = 960
     font_family: str = "auto"
     animated: bool = True
+    video_format: str = "mp4"
+    ffmpeg_path: str = "ffmpeg"
 
 
 @dataclass(frozen=True)
@@ -1008,7 +1010,7 @@ class BotConfig:
             stats_timeout_seconds=mumble_stats_timeout,
         )
 
-        render_width_raw = os.getenv("RENDER_CARD_WIDTH", "800").strip()
+        render_width_raw = os.getenv("RENDER_CARD_WIDTH", "960").strip()
         try:
             render_card_width = int(render_width_raw)
         except ValueError as exc:
@@ -1017,11 +1019,19 @@ class BotConfig:
         if render_card_width < 300 or render_card_width > 4000:
             raise ValueError("RENDER_CARD_WIDTH must be between 300 and 4000")
 
+        render_video_format = (
+            os.getenv("RENDER_VIDEO_FORMAT", "mp4").strip().lower() or "mp4"
+        )
+        if render_video_format not in ("mp4", "gif", "png"):
+            raise ValueError("RENDER_VIDEO_FORMAT must be one of: mp4, gif, png")
+
         rendering_config = RenderingConfig(
             theme=os.getenv("RENDER_THEME", "xp").strip() or "xp",
             card_width=render_card_width,
             font_family=os.getenv("RENDER_FONT_FAMILY", "auto").strip() or "auto",
             animated=(os.getenv("RENDER_ANIMATED", "true").strip().lower() != "false"),
+            video_format=render_video_format,
+            ffmpeg_path=os.getenv("RENDER_FFMPEG_PATH", "ffmpeg").strip() or "ffmpeg",
         )
 
         maraton_enabled = (

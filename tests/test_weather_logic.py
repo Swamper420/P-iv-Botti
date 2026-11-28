@@ -288,7 +288,7 @@ class WeatherLogicTests(unittest.TestCase):
         raw = render_card(card)
         self.assertTrue(raw.startswith(b"\x89PNG\r\n\x1a\n"))
         img = Image.open(BytesIO(raw))
-        self.assertEqual(img.width, 800)
+        self.assertEqual(img.width, 960)
         self.assertGreater(img.height, 500)
 
     def test_build_weather_card_without_weather_still_pleasing(self) -> None:
@@ -299,7 +299,7 @@ class WeatherLogicTests(unittest.TestCase):
         self.assertIn("Oulu", card.title)
         raw = render_card(card)
         img = Image.open(BytesIO(raw))
-        self.assertEqual(img.width, 800)
+        self.assertEqual(img.width, 960)
 
     def test_build_weather_card_without_photo_renders(self) -> None:
         weather = _make_weather_info()
@@ -307,7 +307,7 @@ class WeatherLogicTests(unittest.TestCase):
         self.assertFalse(any(isinstance(el, ImageElement) for el in card.elements))
         raw = render_card(card)
         img = Image.open(BytesIO(raw))
-        self.assertEqual(img.width, 800)
+        self.assertEqual(img.width, 960)
 
     def test_build_weather_card_night_and_snow_accents(self) -> None:
         cam = WeatherCamResult(image_bytes=_make_jpeg_bytes(), camera_id="C1", station_name="Ruka")
@@ -451,7 +451,7 @@ class WeatherLogicTests(unittest.TestCase):
         self.assertFalse(any(isinstance(el, ImageElement) for el in card.elements))
         raw = render_card(card)
         img = Image.open(BytesIO(raw))
-        self.assertEqual(img.width, 800)
+        self.assertEqual(img.width, 960)
         self.assertGreater(img.height, 600)
 
     def test_build_card_single_angle_uses_single_image(self) -> None:

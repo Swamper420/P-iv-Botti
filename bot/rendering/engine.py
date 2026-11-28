@@ -570,26 +570,6 @@ class CardRenderer:
         self.theme = theme
         self.palette = get_xp_palette(theme.xp_style)
 
-        # Font hierarchy (Tahoma/XP-proportioned crisp sans + cmd.exe mono)
-        self.font_hero = _load_font("display", 32)
-        self.font_title = _load_font("bold", 14)
-        self.font_subtitle = _load_font("bold", 13)
-        self.font_menu = _load_font("regular", 11)
-        self.font_section = _load_font("bold", 11)
-        self.font_body = _load_font("regular", 13)
-        self.font_body_bold = _load_font("bold", 13)
-        self.font_primary_item = _load_font("bold", 13)
-        self.font_stat_value = _load_font("bold", 17)
-        self.font_table_header = _load_font("bold", 11)
-        self.font_label = _load_font("regular", 12)
-        self.font_mono = _load_font("mono", 12)
-        self.font_mono_bold = _load_font("mono_bold", 12)
-        self.font_small = _load_font("regular", 11)
-        self.font_small_bold = _load_font("bold", 11)
-        self.font_desktop_icon = _load_font("regular", 10)
-        self.font_start = _load_font("bold_italic", 14)
-        self.font_taskbar = _load_font("regular", 11)
-
         # Strict 4:3 CRT monitor geometry always!
         self.card_width = max(300, int(theme.card_width))
         self.crt_enabled = bool(getattr(theme, "crt_enabled", True))
@@ -604,19 +584,42 @@ class CardRenderer:
             if self.card.max_height is not None:
                 self.screen_h = min(self.screen_h, max(160, self.card.max_height))
 
-        self.taskbar_h = 28
+        # Scale XP UI typography & chrome crisply for HD 960px+ CRT screens
+        is_hd = self.screen_w >= 780
+        self.font_hero = _load_font("display", 36 if is_hd else 32)
+        self.font_title = _load_font("bold", 15 if is_hd else 14)
+        self.font_subtitle = _load_font("bold", 14 if is_hd else 13)
+        self.font_menu = _load_font("regular", 12 if is_hd else 11)
+        self.font_section = _load_font("bold", 12 if is_hd else 11)
+        self.font_body = _load_font("regular", 14 if is_hd else 13)
+        self.font_body_bold = _load_font("bold", 14 if is_hd else 13)
+        self.font_primary_item = _load_font("bold", 14 if is_hd else 13)
+        self.font_stat_value = _load_font("bold", 19 if is_hd else 17)
+        self.font_table_header = _load_font("bold", 12 if is_hd else 11)
+        self.font_label = _load_font("regular", 13 if is_hd else 12)
+        self.font_mono = _load_font("mono", 13 if is_hd else 12)
+        self.font_mono_bold = _load_font("mono_bold", 13 if is_hd else 12)
+        self.font_small = _load_font("regular", 12 if is_hd else 11)
+        self.font_small_bold = _load_font("bold", 12 if is_hd else 11)
+        self.font_desktop_icon = _load_font("regular", 11 if is_hd else 10)
+        self.font_start = _load_font("bold_italic", 15 if is_hd else 14)
+        self.font_taskbar = _load_font("regular", 12 if is_hd else 11)
+
+        self.taskbar_h = 30 if is_hd else 28
         self.win_border = 3
-        self.titlebar_h = 28
-        self.menubar_h = 19
-        self.statusbar_h = 22
-        self.scrollbar_w = 16
+        self.titlebar_h = 30 if is_hd else 28
+        self.menubar_h = 21 if is_hd else 19
+        self.statusbar_h = 24 if is_hd else 22
+        self.scrollbar_w = 17 if is_hd else 16
+        self.gallery_stage_max_h = 268 if is_hd else 212
 
         # Leave authentic left desktop icon column on normal 4:3 screens
         self.show_desktop_icons = self.screen_w >= 520
-        self.desktop_pad_left = 74 if self.show_desktop_icons else max(6, int(self.screen_w * 0.02))
-        self.desktop_pad_right = 14 if self.show_desktop_icons else max(6, int(self.screen_w * 0.02))
-        self.desktop_pad_top = 12 if self.screen_h >= 360 else 6
-        self.desktop_pad_bot = 10 if self.screen_h >= 360 else 6
+        self.desktop_icon_cx = 40 if is_hd else 36
+        self.desktop_pad_left = (82 if is_hd else 74) if self.show_desktop_icons else max(6, int(self.screen_w * 0.02))
+        self.desktop_pad_right = (16 if is_hd else 14) if self.show_desktop_icons else max(6, int(self.screen_w * 0.02))
+        self.desktop_pad_top = (14 if is_hd else 12) if self.screen_h >= 360 else 6
+        self.desktop_pad_bot = (12 if is_hd else 10) if self.screen_h >= 360 else 6
 
         self.win_w = max(200, self.screen_w - self.desktop_pad_left - self.desktop_pad_right)
         self.client_w = self.win_w - 2 * self.win_border
@@ -693,7 +696,7 @@ class CardRenderer:
                 screen_h=self.screen_h,
                 taskbar_h=self.taskbar_h,
                 font_label=self.font_desktop_icon,
-                col_cx=36,
+                col_cx=self.desktop_icon_cx,
             )
 
         badge_text = self.card.badge.text if self.card.badge else None
@@ -1097,7 +1100,7 @@ class CardRenderer:
             base_h = 0
         elif len(images) >= 2:
             # Windows Picture & Fax Viewer single-photo gallery stage + toolbar
-            stage_max_h = min(212, element.max_cell_height or 212)
+            stage_max_h = min(self.gallery_stage_max_h, element.max_cell_height or self.gallery_stage_max_h)
             # Use max display height across all gallery images so layout never jumps between clicks!
             max_disp_h = 150
             for raw in images:
@@ -2053,7 +2056,7 @@ class CardRenderer:
 
         # Multi-photo gallery -> authentic Windows Picture & Fax Viewer interactive stage!
         if len(images) >= 2:
-            stage_max_h = min(212, element.max_cell_height or 212)
+            stage_max_h = min(self.gallery_stage_max_h, element.max_cell_height or self.gallery_stage_max_h)
             stage_h = 150
             for raw in images:
                 sz = _probe_image_size(raw)

@@ -67,12 +67,14 @@ class Theme:
     code_bg: str = "#000000"
     code_fg: str = "#e2e2e2"
     font_family: str = "auto"
-    card_width: int = 800
-    padding: int = 12
-    element_spacing: int = 10
+    card_width: int = 960
+    padding: int = 14
+    element_spacing: int = 11
     xp_style: str = "luna_blue"  # "luna_blue", "olive", "silver"
     crt_enabled: bool = True
     animated: bool = True
+    video_format: str = "mp4"  # "mp4", "gif", "png"
+    ffmpeg_path: str = "ffmpeg"
 
 
 XP_THEME = Theme()
@@ -88,6 +90,8 @@ def theme_from_config(rendering_config: Any) -> Theme:
     font_family = getattr(rendering_config, "font_family", XP_THEME.font_family)
     raw_theme = str(getattr(rendering_config, "theme", "xp") or "xp").strip().lower()
     animated = bool(getattr(rendering_config, "animated", True))
+    raw_fmt = str(getattr(rendering_config, "video_format", "mp4") or "mp4").strip().lower()
+    ffmpeg_path = str(getattr(rendering_config, "ffmpeg_path", "ffmpeg") or "ffmpeg").strip()
     try:
         card_width = int(card_width)
     except (TypeError, ValueError):
@@ -100,11 +104,15 @@ def theme_from_config(rendering_config: Any) -> Theme:
     elif raw_theme in ("silver", "luna_silver", "metallic"):
         xp_style = "silver"
 
+    video_format = raw_fmt if raw_fmt in ("mp4", "gif", "png") else "mp4"
+
     return Theme(
         card_width=card_width,
         font_family=str(font_family or "auto"),
         xp_style=xp_style,
         animated=animated,
+        video_format=video_format,
+        ffmpeg_path=ffmpeg_path,
     )
 
 
