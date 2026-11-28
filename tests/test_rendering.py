@@ -570,9 +570,18 @@ class RenderingTests(unittest.TestCase):
             "scroll_tick",
             "hdd_seek",
             "xp_tada",
-            "waifu_happy",
+            "waifu_uwu",
+            "waifu_hai",
+            "waifu_owo",
+            "waifu_ehehe",
+            "waifu_kyaa",
         ):
             self.assertIn(expected, kinds)
+
+        # Waifu UwU/Nyaa/OwO vocals must be the loudest main events in the mix
+        min_waifu_gain = min(e.gain for e in events if e.kind.startswith("waifu_"))
+        max_bg_gain = max(e.gain for e in events if not e.kind.startswith("waifu_"))
+        self.assertGreater(min_waifu_gain, max_bg_gain * 2.5)
 
         wav_bytes = encode_wav_bytes(stereo)
         self.assertEqual(wav_bytes[:4], b"RIFF")

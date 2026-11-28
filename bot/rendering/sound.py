@@ -1,13 +1,14 @@
 """Zero-dependency procedural audio synthesizer for 4:3 Windows XP CRT desktop videos.
 
 Generates a synchronized 44.1 kHz stereo WAV soundtrack using pure NumPy DSP:
-- Subtle vintage CRT monitor hum, PC tower fan bed, and CRT power-on degauss thump
-- Classic 2000s Windows XP-inspired electric-piano chimes (open, error chord,
+- Hero-level time-varying 4-formant anime desktop waifu vocalizations
+  ("UwU~", "OwO?!", "Nyaa~!", "Hai~!", "Kyaa~!", "Ehehe~!", sad "Uuu...")
+  mixed front-and-center as the loudest, main sounds with subtle sidechain ducking
+- Supporting 2000s Windows XP-inspired electric-piano chimes (open, error chord,
   Explorer navigation click, taskbar balloon pop, completion chime)
-- Tactile beige ball-mouse microswitch clicks, cloth mouse-pad glide swish,
-  scrollbar drag ratchets, and 7200 RPM IDE hard-drive seek chatter
-- Optional cute formant-synthesized anime desktop waifu vocal chirps synced to
-  her poses and speech balloons
+- Subtle vintage CRT monitor hum, PC tower fan bed, CRT power-on degauss thump,
+  beige ball-mouse microswitch clicks, cloth mouse-pad swishes, scrollbar drag
+  ratchets, and 7200 RPM IDE hard-drive seek chatter
 """
 
 from __future__ import annotations
@@ -50,18 +51,6 @@ def _fft_lowpass(x: np.ndarray, sr: int, cutoff_hz: float, order: float = 2.0) -
     return np.fft.irfft(spec * gain, n=n)
 
 
-def _fft_highpass(x: np.ndarray, sr: int, cutoff_hz: float, order: float = 2.0) -> np.ndarray:
-    n = len(x)
-    if n < 4 or cutoff_hz <= 0:
-        return x.copy()
-    freqs = np.fft.rfftfreq(n, 1.0 / sr)
-    spec = np.fft.rfft(x)
-    safe_f = np.maximum(freqs, 1e-6)
-    gain = 1.0 / np.sqrt(1.0 + (cutoff_hz / safe_f) ** (2.0 * order))
-    gain[0] = 0.0
-    return np.fft.irfft(spec * gain, n=n)
-
-
 def _fft_bandpass(
     x: np.ndarray, sr: int, low_hz: float, high_hz: float, order: float = 2.0
 ) -> np.ndarray:
@@ -75,32 +64,6 @@ def _fft_bandpass(
     hp[0] = 0.0
     lp = 1.0 / np.sqrt(1.0 + (freqs / max(low_hz + 1.0, high_hz)) ** (2.0 * order))
     return np.fft.irfft(spec * hp * lp, n=n)
-
-
-def _formant_filter(
-    x: np.ndarray,
-    sr: int,
-    formants: Sequence[tuple[float, float, float]],
-) -> np.ndarray:
-    """Shape a harmonic source through vocal-tract formant resonances (freq, bw, gain)."""
-    n = len(x)
-    if n < 4:
-        return x.copy()
-    freqs = np.fft.rfftfreq(n, 1.0 / sr)
-    spec = np.fft.rfft(x)
-    response = np.zeros_like(freqs)
-    for f0, bw, g in formants:
-        half_bw = max(15.0, bw * 0.5)
-        response += g / np.sqrt(1.0 + ((freqs - f0) / half_bw) ** 2)
-    # Roll off sub-bass and harsh air above 5.5 kHz
-    hp = 1.0 / np.sqrt(1.0 + (220.0 / np.maximum(freqs, 1.0)) ** 4)
-    hp[0] = 0.0
-    lp = 1.0 / np.sqrt(1.0 + (freqs / 5200.0) ** 4)
-    out = np.fft.irfft(spec * response * hp * lp, n=n)
-    peak = float(np.max(np.abs(out))) if out.size else 0.0
-    if peak > 1e-9:
-        out = out / peak
-    return out
 
 
 def _pink_noise(n: int, rng: np.random.Generator, sr: int = SAMPLE_RATE) -> np.ndarray:
@@ -123,7 +86,6 @@ def _env_ad(n: int, attack_s: float, decay_tau_s: float, sr: int = SAMPLE_RATE) 
     atk = np.minimum(1.0, t / max(1e-4, attack_s))
     dec = np.exp(-np.maximum(0.0, t - attack_s) / max(1e-4, decay_tau_s))
     env = atk * dec
-    # Short anti-click tail fade
     tail = min(n // 4, int(0.012 * sr))
     if tail > 1:
         env[-tail:] *= np.linspace(1.0, 0.0, tail)
@@ -171,7 +133,6 @@ def _apply_stereo_room(bus: np.ndarray, sr: int = SAMPLE_RATE, wet: float = 0.16
     """Add warm early-reflection room ambience to a stereo bus without external deps."""
     if bus.shape[0] < 64 or wet <= 0.0:
         return bus
-    # Prime-spaced stereo reflections (delay_ms, l_gain, r_gain, cross_feed)
     taps = (
         (19.0, 0.34, 0.26, True),
         (31.0, 0.24, 0.32, False),
@@ -192,14 +153,336 @@ def _apply_stereo_room(bus: np.ndarray, sr: int = SAMPLE_RATE, wet: float = 0.16
         else:
             rev[d:, 0] += bus[:-d, 0] * lg
             rev[d:, 1] += bus[:-d, 1] * rg
-    # Warm high-frequency damping on the room tail
     rev[:, 0] = _fft_lowpass(rev[:, 0], sr, 3600.0, order=1.5)
     rev[:, 1] = _fft_lowpass(rev[:, 1], sr, 3600.0, order=1.5)
     return bus + rev * wet
 
 
 # ---------------------------------------------------------------------------
-# Individual Sound Synthesizers
+# Hero Anime Waifu Time-Varying 4-Formant Vocal Synthesizer ("UwU~", "Nyaa~", ...)
+# ---------------------------------------------------------------------------
+
+
+def _interp_curve(knots: Sequence[tuple[float, float]], n: int) -> np.ndarray:
+    xs = np.array([k[0] for k in knots], dtype=np.float64)
+    ys = np.array([k[1] for k in knots], dtype=np.float64)
+    u = np.linspace(0.0, 1.0, n, dtype=np.float64)
+    return np.interp(u, xs, ys)
+
+
+def _rosenberg_glottal(phase: np.ndarray) -> np.ndarray:
+    """Warm, sweet high-pitched female anime glottal excitation pulse."""
+    p = np.mod(phase / (2.0 * math.pi), 1.0)
+    t_open = 0.56
+    t_close = 0.76
+    g = np.zeros_like(p)
+    m1 = p < t_open
+    m2 = (p >= t_open) & (p < t_close)
+    g[m1] = 0.5 * (1.0 - np.cos(math.pi * p[m1] / t_open))
+    g[m2] = np.cos(0.5 * math.pi * (p[m2] - t_open) / (t_close - t_open))
+    dg = np.diff(g, prepend=g[0])
+    # Blend warm fundamental with glottal harmonics for soft, cute anime timbre
+    return dg * 5.2 + 0.45 * np.sin(phase)
+
+
+def _synth_vocal_utterance(
+    dur_s: float,
+    f0_knots: Sequence[tuple[float, float]],
+    f1_knots: Sequence[tuple[float, float]],
+    f2_knots: Sequence[tuple[float, float]],
+    f3_knots: Sequence[tuple[float, float]],
+    amp_knots: Sequence[tuple[float, float]],
+    *,
+    breath_knots: Sequence[tuple[float, float]] | None = None,
+    nasal_knots: Sequence[tuple[float, float]] | None = None,
+    burst_ms: float | None = None,
+    burst_hz: float = 2500.0,
+    vibrato_hz: float = 5.8,
+    vibrato_cents: float = 15.0,
+    seed: int = 1,
+    sr: int = SAMPLE_RATE,
+) -> np.ndarray:
+    """Vectorized Hann-OLA time-varying 4-formant vocal tract synthesizer."""
+    n = max(1024, int(round(dur_s * sr)))
+    t = np.arange(n, dtype=np.float64) / sr
+    rng = np.random.default_rng(seed)
+
+    f0 = _interp_curve(f0_knots, n)
+    vib_depth = (2.0 ** (vibrato_cents / 1200.0) - 1.0) * np.minimum(1.0, t / 0.11)
+    f0_vib = f0 * (1.0 + vib_depth * np.sin(2.0 * math.pi * vibrato_hz * t))
+    phase = 2.0 * math.pi * np.cumsum(f0_vib) / sr
+
+    voiced = _rosenberg_glottal(phase)
+    noise = rng.standard_normal(n)
+    breath = _interp_curve(breath_knots, n) if breath_knots else np.full(n, 0.10)
+    amp = _interp_curve(amp_knots, n)
+    voice_weight = np.clip(1.0 - breath * 0.88, 0.0, 1.0)
+    exc = voiced * voice_weight + noise * breath * 0.72
+
+    if burst_ms is not None:
+        bn = int(0.020 * sr)
+        b0 = int(burst_ms * sr / 1000.0)
+        if 0 <= b0 and b0 + bn < n:
+            tb = np.arange(bn, dtype=np.float64) / sr
+            b_noise = rng.standard_normal(bn) * np.exp(-tb / 0.0038)
+            freqs_b = np.fft.rfftfreq(bn, 1.0 / sr)
+            spec_b = np.fft.rfft(b_noise)
+            bp = 1.0 / np.sqrt(1.0 + ((freqs_b - burst_hz) / 600.0) ** 2)
+            exc[b0 : b0 + bn] += np.fft.irfft(spec_b * bp, n=bn) * 3.0
+
+    # Vectorized Overlap-Add STFT time-varying cascade 4-formant filter
+    win_len = 512
+    hop = 128
+    pad = win_len
+    exc_pad = np.pad(exc, (pad, pad))
+    n_frames = 1 + (len(exc_pad) - win_len) // hop
+    idx = np.arange(win_len)[None, :] + (np.arange(n_frames) * hop)[:, None]
+    frames = exc_pad[idx]
+
+    win = np.hanning(win_len)
+    spec = np.fft.rfft(frames * win[None, :], axis=1)
+    freqs = np.fft.rfftfreq(win_len, 1.0 / sr)[None, :]
+
+    centers = np.clip((np.arange(n_frames) * hop + win_len * 0.5 - pad) / max(1, n), 0.0, 1.0)
+    f1 = np.interp(centers, [k[0] for k in f1_knots], [k[1] for k in f1_knots])[:, None]
+    f2 = np.interp(centers, [k[0] for k in f2_knots], [k[1] for k in f2_knots])[:, None]
+    f3 = np.interp(centers, [k[0] for k in f3_knots], [k[1] for k in f3_knots])[:, None]
+    f4 = np.full_like(f3, 4300.0)
+    nasal = (
+        np.interp(centers, [k[0] for k in nasal_knots], [k[1] for k in nasal_knots])[:, None]
+        if nasal_knots
+        else np.zeros_like(f1)
+    )
+
+    def _res(f: np.ndarray, f0_c: np.ndarray | float, bw: float) -> np.ndarray:
+        return (f0_c ** 2) / np.sqrt((f0_c ** 2 - f ** 2) ** 2 + (bw * f) ** 2 + 1e-6)
+
+    H = (
+        _res(freqs, f1, 98.0)
+        * _res(freqs, f2, 155.0)
+        * _res(freqs, f3, 245.0)
+        * _res(freqs, f4, 380.0)
+    )
+    if nasal_knots:
+        H_nasal = _res(freqs, 290.0, 82.0) * (0.35 + 0.65 * _res(freqs, 2250.0, 280.0))
+        H = (1.0 - nasal) * H + nasal * H_nasal * 3.0
+
+    # Smooth vocal spectral tilt so high-pitched anime voice sounds warm & sweet
+    tilt = 1.0 / np.sqrt(1.0 + (freqs / 2100.0) ** 2)
+    lp = 1.0 / np.sqrt(1.0 + (freqs / 5200.0) ** 6)
+    hp = 1.0 / np.sqrt(1.0 + (180.0 / np.maximum(freqs, 1.0)) ** 4)
+    hp[:, 0] = 0.0
+    H = H * tilt * lp * hp
+    H = H / (np.sqrt(np.mean(H ** 2, axis=1, keepdims=True)) + 1e-6)
+
+    out_frames = np.fft.irfft(spec * H, n=win_len, axis=1) * win[None, :]
+    out_pad = np.zeros(len(exc_pad), dtype=np.float64)
+    win_sum = np.zeros(len(exc_pad), dtype=np.float64)
+    for i_f in range(n_frames):
+        s0 = i_f * hop
+        out_pad[s0 : s0 + win_len] += out_frames[i_f]
+        win_sum[s0 : s0 + win_len] += win ** 2
+
+    out = out_pad[pad : pad + n] / np.maximum(win_sum[pad : pad + n], 1e-6)
+    out = out * amp
+    fi = min(n // 8, int(0.012 * sr))
+    fo = min(n // 4, int(0.032 * sr))
+    out[:fi] *= np.linspace(0.0, 1.0, fi)
+    out[-fo:] *= np.linspace(1.0, 0.0, fo)
+    peak = float(np.max(np.abs(out)))
+    return out / peak if peak > 1e-9 else out
+
+
+def _synth_waifu_voice(kind: str, sr: int = SAMPLE_RATE) -> np.ndarray:
+    """Synthesize expressive, unmistakable anime desktop waifu UwU / OwO / Nyaa vocals."""
+    if kind == "waifu_uwu":
+        # Iconic bouncy singsong "UwU~!" (/u/ -> labial /w/ dip -> joyful high /u:/)
+        return _synth_vocal_utterance(
+            0.46,
+            f0_knots=[(0.0, 420), (0.26, 390), (0.44, 330), (0.64, 495), (0.86, 565), (1.0, 535)],
+            f1_knots=[(0.0, 385), (0.28, 360), (0.44, 230), (0.58, 395), (1.0, 375)],
+            f2_knots=[(0.0, 1020), (0.28, 920), (0.44, 580), (0.58, 1080), (1.0, 990)],
+            f3_knots=[(0.0, 2780), (0.44, 2480), (1.0, 2860)],
+            amp_knots=[
+                (0.0, 0.08),
+                (0.08, 0.94),
+                (0.30, 0.86),
+                (0.44, 0.30),
+                (0.60, 1.0),
+                (0.86, 0.92),
+                (1.0, 0.0),
+            ],
+            breath_knots=[(0.0, 0.24), (0.12, 0.10), (0.44, 0.07), (0.86, 0.14), (1.0, 0.26)],
+            vibrato_hz=6.0,
+            vibrato_cents=18.0,
+            seed=101,
+            sr=sr,
+        )
+
+    if kind == "waifu_owo":
+        # Curious playful rising "OwO?!" (/o/ -> /w/ -> bright questioning /o/)
+        return _synth_vocal_utterance(
+            0.44,
+            f0_knots=[(0.0, 395), (0.25, 370), (0.43, 325), (0.65, 470), (0.88, 595), (1.0, 620)],
+            f1_knots=[(0.0, 565), (0.26, 540), (0.43, 240), (0.60, 585), (1.0, 555)],
+            f2_knots=[(0.0, 1090), (0.26, 1020), (0.43, 595), (0.60, 1110), (1.0, 1050)],
+            f3_knots=[(0.0, 2860), (0.43, 2540), (1.0, 2920)],
+            amp_knots=[
+                (0.0, 0.08),
+                (0.08, 0.92),
+                (0.30, 0.84),
+                (0.43, 0.30),
+                (0.60, 1.0),
+                (0.88, 0.90),
+                (1.0, 0.0),
+            ],
+            breath_knots=[(0.0, 0.20), (0.12, 0.10), (0.88, 0.15), (1.0, 0.24)],
+            seed=102,
+            sr=sr,
+        )
+
+    if kind == "waifu_nyaa":
+        # Classic catgirl "Nyaa~!" (nasal /n/ -> fast palatal /j/ -> bright open /a:/)
+        return _synth_vocal_utterance(
+            0.48,
+            f0_knots=[(0.0, 410), (0.18, 455), (0.36, 555), (0.62, 575), (0.86, 505), (1.0, 475)],
+            f1_knots=[(0.0, 290), (0.17, 320), (0.35, 945), (0.85, 965), (1.0, 890)],
+            f2_knots=[(0.0, 2120), (0.19, 2920), (0.37, 1630), (0.85, 1590), (1.0, 1520)],
+            f3_knots=[(0.0, 2920), (0.19, 3580), (0.38, 3180), (1.0, 3120)],
+            amp_knots=[
+                (0.0, 0.0),
+                (0.06, 0.56),
+                (0.18, 0.76),
+                (0.33, 1.0),
+                (0.82, 0.90),
+                (1.0, 0.0),
+            ],
+            nasal_knots=[(0.0, 0.95), (0.16, 0.85), (0.25, 0.0), (1.0, 0.0)],
+            breath_knots=[(0.0, 0.06), (0.26, 0.11), (0.85, 0.18), (1.0, 0.28)],
+            vibrato_hz=6.2,
+            vibrato_cents=18.0,
+            seed=103,
+            sr=sr,
+        )
+
+    if kind == "waifu_hai":
+        # Energetic cute "Hai~!" (clear breathy /h/ -> /a/ -> bright /i/)
+        return _synth_vocal_utterance(
+            0.35,
+            f0_knots=[(0.0, 430), (0.20, 445), (0.54, 515), (0.86, 565), (1.0, 530)],
+            f1_knots=[(0.0, 920), (0.40, 925), (0.66, 360), (1.0, 340)],
+            f2_knots=[(0.0, 1640), (0.40, 1680), (0.66, 2860), (1.0, 2940)],
+            f3_knots=[(0.0, 3180), (0.66, 3580), (1.0, 3620)],
+            amp_knots=[
+                (0.0, 0.0),
+                (0.06, 0.62),
+                (0.20, 0.98),
+                (0.55, 1.0),
+                (0.85, 0.84),
+                (1.0, 0.0),
+            ],
+            breath_knots=[(0.0, 0.98), (0.16, 0.90), (0.23, 0.11), (0.86, 0.14), (1.0, 0.24)],
+            seed=104,
+            sr=sr,
+        )
+
+    if kind == "waifu_kyaa":
+        # Excited anime celebratory "Kyaa~!" (crisp /k/ burst -> /j/ glide -> bright /a:/)
+        return _synth_vocal_utterance(
+            0.46,
+            f0_knots=[(0.0, 470), (0.15, 510), (0.35, 625), (0.64, 585), (0.86, 520), (1.0, 490)],
+            f1_knots=[(0.0, 320), (0.14, 340), (0.31, 965), (1.0, 925)],
+            f2_knots=[(0.0, 2650), (0.14, 2960), (0.33, 1650), (1.0, 1590)],
+            f3_knots=[(0.0, 3450), (0.33, 3220), (1.0, 3160)],
+            amp_knots=[
+                (0.0, 0.0),
+                (0.04, 0.55),
+                (0.13, 0.88),
+                (0.27, 1.0),
+                (0.82, 0.88),
+                (1.0, 0.0),
+            ],
+            breath_knots=[(0.0, 0.96), (0.10, 0.78), (0.17, 0.11), (0.85, 0.17), (1.0, 0.26)],
+            burst_ms=9.0,
+            burst_hz=2650.0,
+            vibrato_hz=6.4,
+            vibrato_cents=18.0,
+            seed=105,
+            sr=sr,
+        )
+
+    if kind == "waifu_ehehe":
+        # Bubbly 3-syllable anime giggle "Ehehe~!" (/e/-/h/-/e/-/h/-/e/)
+        return _synth_vocal_utterance(
+            0.52,
+            f0_knots=[
+                (0.0, 455),
+                (0.20, 505),
+                (0.34, 455),
+                (0.54, 535),
+                (0.68, 475),
+                (0.86, 565),
+                (1.0, 505),
+            ],
+            f1_knots=[(0.0, 585), (1.0, 610)],
+            f2_knots=[(0.0, 2340), (1.0, 2420)],
+            f3_knots=[(0.0, 3240), (1.0, 3280)],
+            amp_knots=[
+                (0.0, 0.0),
+                (0.06, 0.92),
+                (0.22, 0.82),
+                (0.31, 0.22),
+                (0.40, 0.96),
+                (0.56, 0.86),
+                (0.65, 0.22),
+                (0.74, 1.0),
+                (0.90, 0.82),
+                (1.0, 0.0),
+            ],
+            breath_knots=[
+                (0.0, 0.12),
+                (0.24, 0.12),
+                (0.31, 0.88),
+                (0.38, 0.12),
+                (0.58, 0.12),
+                (0.65, 0.88),
+                (0.73, 0.12),
+                (1.0, 0.24),
+            ],
+            seed=106,
+            sr=sr,
+        )
+
+    if kind == "waifu_error":
+        # Sad trembling puppy-dog pout "Uu-wu..." on errors!
+        return _synth_vocal_utterance(
+            0.52,
+            f0_knots=[(0.0, 440), (0.24, 405), (0.45, 335), (0.64, 365), (0.88, 290), (1.0, 265)],
+            f1_knots=[(0.0, 385), (0.45, 240), (0.64, 375), (1.0, 345)],
+            f2_knots=[(0.0, 1000), (0.45, 590), (0.64, 960), (1.0, 860)],
+            f3_knots=[(0.0, 2760), (1.0, 2640)],
+            amp_knots=[
+                (0.0, 0.0),
+                (0.08, 0.90),
+                (0.34, 0.82),
+                (0.45, 0.32),
+                (0.62, 0.95),
+                (0.86, 0.74),
+                (1.0, 0.0),
+            ],
+            breath_knots=[(0.0, 0.20), (0.50, 0.14), (1.0, 0.30)],
+            vibrato_hz=7.0,
+            vibrato_cents=24.0,
+            seed=107,
+            sr=sr,
+        )
+
+    # Fallback: classic UwU~
+    return _synth_waifu_voice("waifu_uwu", sr=sr)
+
+
+# ---------------------------------------------------------------------------
+# Supporting CRT, Windows XP & Hardware Synthesizers
 # ---------------------------------------------------------------------------
 
 
@@ -213,20 +496,18 @@ def _synth_crt_room_bed(
     rng = np.random.default_rng(20011025)
     t = np.arange(n_samples, dtype=np.float64) / sr
 
-    # Soft PC tower fan / PSU air flow (gentle warm pink noise band)
     fan_l = _fft_bandpass(_pink_noise(n_samples, rng, sr), sr, 120.0, 620.0, order=1.8)
     fan_r = _fft_bandpass(_pink_noise(n_samples, rng, sr), sr, 130.0, 600.0, order=1.8)
     bed = np.zeros((n_samples, 2), dtype=np.float64)
-    bed[:, 0] = fan_l * 0.022
-    bed[:, 1] = fan_r * 0.022
+    bed[:, 0] = fan_l * 0.015
+    bed[:, 1] = fan_r * 0.015
 
     if crt_enabled:
-        # Cozy European 50 Hz mains + subtle 100 Hz / 150 Hz CRT transformer hum
         breath = 1.0 + 0.06 * np.sin(2.0 * math.pi * 0.35 * t)
         hum = (
-            0.011 * np.sin(2.0 * math.pi * 50.0 * t)
-            + 0.0055 * np.sin(2.0 * math.pi * 100.0 * t + 0.4)
-            + 0.0022 * np.sin(2.0 * math.pi * 150.0 * t + 1.1)
+            0.008 * np.sin(2.0 * math.pi * 50.0 * t)
+            + 0.004 * np.sin(2.0 * math.pi * 100.0 * t + 0.4)
+            + 0.0016 * np.sin(2.0 * math.pi * 150.0 * t + 1.1)
         ) * breath
         bed[:, 0] += hum
         bed[:, 1] += hum
@@ -236,12 +517,11 @@ def _synth_crt_room_bed(
 
 def _synth_crt_degauss(sr: int = SAMPLE_RATE) -> np.ndarray:
     """Iconic beige CRT monitor power-button click + magnetic degauss 'BZZZ-wumm' thump."""
-    dur = 0.30
+    dur = 0.28
     n = int(dur * sr)
     t = np.arange(n, dtype=np.float64) / sr
     rng = np.random.default_rng(1999)
 
-    # 1. Tactile heavy plastic power switch clunk right at t=0
     clunk_n = int(0.022 * sr)
     clunk_t = np.arange(clunk_n, dtype=np.float64) / sr
     clunk_noise = _fft_bandpass(rng.standard_normal(clunk_n), sr, 700.0, 3200.0)
@@ -250,9 +530,8 @@ def _synth_crt_degauss(sr: int = SAMPLE_RATE) -> np.ndarray:
         + np.sin(2.0 * math.pi * 320.0 * clunk_t) * np.exp(-clunk_t / 0.007) * 0.55
     )
 
-    # 2. Magnetic degauss coil damped 50 Hz buzz + metallic shadow-mask ring
     atk = np.minimum(1.0, t / 0.008)
-    coil_env = atk * np.exp(-t / 0.075)
+    coil_env = atk * np.exp(-t / 0.072)
     freq_drop = 50.0 + 18.0 * np.exp(-t / 0.04)
     phase = 2.0 * math.pi * np.cumsum(freq_drop) / sr
     coil = (
@@ -262,8 +541,7 @@ def _synth_crt_degauss(sr: int = SAMPLE_RATE) -> np.ndarray:
         + 0.09 * np.sin(5.0 * phase)
     ) * coil_env
 
-    # Subtle shadow-mask metallic spring "boing" overtone
-    spring_env = atk * np.exp(-t / 0.055)
+    spring_env = atk * np.exp(-t / 0.052)
     spring = (
         0.14 * np.sin(2.0 * math.pi * 540.0 * t)
         + 0.08 * np.sin(2.0 * math.pi * 830.0 * t)
@@ -271,7 +549,7 @@ def _synth_crt_degauss(sr: int = SAMPLE_RATE) -> np.ndarray:
 
     sig = coil + spring
     sig[:clunk_n] += clunk * 0.65
-    tail = int(0.025 * sr)
+    tail = int(0.024 * sr)
     sig[-tail:] *= np.linspace(1.0, 0.0, tail)
     peak = float(np.max(np.abs(sig)))
     return sig / peak if peak > 1e-9 else sig
@@ -298,7 +576,6 @@ def _epiano_note(
 
     for ch, ratio in enumerate((1.0 / det_ratio, det_ratio)):
         f = freq_hz * ratio
-        # Gentle DX7-style FM modulation index decaying fast for glassy attack -> warm sustain
         mod = (brightness * 0.65) * fm_env * np.sin(2.0 * math.pi * (2.0 * f) * t)
         carrier = np.sin(2.0 * math.pi * f * t + mod)
         harm2 = 0.24 * np.sin(2.0 * math.pi * 2.0 * f * t) * np.exp(-t / (dur_s * 0.24))
@@ -311,16 +588,15 @@ def _epiano_note(
 
 def _synth_xp_startup_chime(sr: int = SAMPLE_RATE) -> np.ndarray:
     """Warm, shimmering 4-note Eb-maj9 arpeggio evoking the 2001 Windows XP desktop chime."""
-    dur = 1.05
+    dur = 1.00
     n = int(dur * sr)
     buf = np.zeros((n, 2), dtype=np.float64)
-    # Lush Eb-maj9 rising arpeggio (Eb4 -> Bb4 -> F5 -> G5) + warm Eb3 bass cushion
     notes = (
-        (0.000, 311.13, 0.78, 0.55, 0.55),  # Eb4
-        (0.000, 155.56, 0.70, 0.25, 0.24),  # Eb3 warm pad
-        (0.088, 466.16, 0.72, 0.62, 0.58),  # Bb4
-        (0.180, 698.46, 0.74, 0.72, 0.60),  # F5
-        (0.275, 783.99, 0.75, 0.75, 0.56),  # G5
+        (0.000, 311.13, 0.74, 0.55, 0.55),  # Eb4
+        (0.000, 155.56, 0.66, 0.25, 0.24),  # Eb3 warm pad
+        (0.085, 466.16, 0.70, 0.62, 0.58),  # Bb4
+        (0.172, 698.46, 0.72, 0.72, 0.60),  # F5
+        (0.262, 783.99, 0.72, 0.75, 0.56),  # G5
     )
     for start_s, freq, note_dur, bright, amp in notes:
         note = _epiano_note(freq, note_dur, sr=sr, brightness=bright, detune_cents=3.5)
@@ -332,12 +608,11 @@ def _synth_xp_startup_chime(sr: int = SAMPLE_RATE) -> np.ndarray:
 
 def _synth_xp_error_chord(sr: int = SAMPLE_RATE) -> np.ndarray:
     """Classic Windows XP Critical Stop / Error unmistakable hollow low-mid chord."""
-    dur = 0.42
+    dur = 0.40
     n = int(dur * sr)
     t = np.arange(n, dtype=np.float64) / sr
     env = _env_ad(n, attack_s=0.004, decay_tau_s=0.11, sr=sr)
 
-    # Clear phone-speaker-audible tense minor/tritone chord (F3, Ab3, B3, D4, F4)
     freqs = (174.61, 207.65, 246.94, 293.66, 349.23)
     amps = (0.42, 0.36, 0.34, 0.32, 0.24)
     mono = np.zeros(n, dtype=np.float64)
@@ -372,37 +647,28 @@ def _synth_xp_nav_click(sr: int = SAMPLE_RATE) -> np.ndarray:
 
 
 def _synth_xp_balloon_pop(sr: int = SAMPLE_RATE) -> np.ndarray:
-    """Signature bubbly Windows XP taskbar notification balloon pop."""
-    dur = 0.085
+    """Subtle bubbly Windows XP taskbar notification balloon pop."""
+    dur = 0.080
     n = int(dur * sr)
     t = np.arange(n, dtype=np.float64) / sr
 
-    # Quick upward bubble pitch sweep (390 Hz -> 940 Hz)
-    f_inst = 390.0 + 550.0 * (1.0 - np.exp(-t / 0.018))
+    f_inst = 390.0 + 520.0 * (1.0 - np.exp(-t / 0.018))
     phase = 2.0 * math.pi * np.cumsum(f_inst) / sr
-    env = _env_ad(n, attack_s=0.003, decay_tau_s=0.022, sr=sr)
-    bubble = (np.sin(phase) + 0.18 * np.sin(2.0 * phase)) * env
-
-    # Tiny secondary upper pop sparkle 18ms later
-    d = int(0.018 * sr)
-    t2 = np.maximum(0.0, t - 0.018)
-    pop2 = np.sin(2.0 * math.pi * 1180.0 * t2) * np.exp(-t2 / 0.010)
-    pop2[:d] = 0.0
-
-    sig = bubble + 0.30 * pop2
-    peak = float(np.max(np.abs(sig)))
-    return sig / peak if peak > 1e-9 else sig
+    env = _env_ad(n, attack_s=0.003, decay_tau_s=0.020, sr=sr)
+    bubble = (np.sin(phase) + 0.16 * np.sin(2.0 * phase)) * env
+    peak = float(np.max(np.abs(bubble)))
+    return bubble / peak if peak > 1e-9 else bubble
 
 
 def _synth_xp_tada_chime(sr: int = SAMPLE_RATE) -> np.ndarray:
     """Bright ascending 3-note crystalline completion chime (Bb4 -> Eb5 -> G5)."""
-    dur = 0.72
+    dur = 0.70
     n = int(dur * sr)
     buf = np.zeros((n, 2), dtype=np.float64)
     notes = (
-        (0.000, 466.16, 0.42, 0.70, 0.48),  # Bb4
-        (0.075, 622.25, 0.48, 0.78, 0.56),  # Eb5
-        (0.155, 783.99, 0.55, 0.85, 0.62),  # G5
+        (0.000, 466.16, 0.42, 0.70, 0.48),
+        (0.075, 622.25, 0.48, 0.78, 0.56),
+        (0.155, 783.99, 0.54, 0.85, 0.62),
     )
     for start_s, freq, note_dur, bright, amp in notes:
         note = _epiano_note(freq, note_dur, sr=sr, brightness=bright, detune_cents=4.0)
@@ -446,10 +712,8 @@ def _synth_mouse_pad_swish(
     t = np.linspace(0.0, 1.0, n, dtype=np.float64)
     rng = np.random.default_rng(seed)
 
-    # Ease-in-out speed profile peaks in the middle of the glide
     speed_env = np.sin(math.pi * t) ** 1.45
     tex = _fft_bandpass(rng.standard_normal(n), sr, 480.0, 1650.0, order=2.0)
-    # Subtle ball-roller texture modulation (~26 Hz)
     roller = 0.86 + 0.14 * np.sin(2.0 * math.pi * 26.0 * (t * dur))
     sig = tex * speed_env * roller
     peak = float(np.max(np.abs(sig)))
@@ -486,7 +750,6 @@ def _synth_hdd_seek_burst(
     buf = np.zeros(n, dtype=np.float64)
     rng = np.random.default_rng(seed)
 
-    # 3-6 organic tiny muffled mechanical actuator seeks inside the burst
     t_cur = 0.006
     while t_cur < dur - 0.025:
         c_len = int(0.016 * sr)
@@ -509,56 +772,22 @@ def _synth_hdd_seek_burst(
     return buf / peak if peak > 1e-9 else buf
 
 
-def _synth_waifu_chirp(mood: str = "point", sr: int = SAMPLE_RATE) -> np.ndarray:
-    """Cute formant-filtered 2000s Japanese desktop mascot / OS-tan vocal cue."""
-    rng = np.random.default_rng(9001)
-
-    def _syllable(
-        f_start: float,
-        f_end: float,
-        dur_s: float,
-        formants: Sequence[tuple[float, float, float]],
-    ) -> np.ndarray:
-        n = max(64, int(dur_s * sr))
-        t = np.arange(n, dtype=np.float64) / sr
-        # Smooth expressive anime pitch contour + subtle lively vibrato
-        u = t / max(1e-4, dur_s)
-        f_inst = f_start + (f_end - f_start) * (u ** 0.82) + 8.0 * np.sin(2.0 * math.pi * 16.0 * t)
-        phase = 2.0 * math.pi * np.cumsum(f_inst) / sr
-        # Warm vocal-fold harmonic stack (1..6) + tiny airy breath
-        src = np.zeros(n, dtype=np.float64)
-        for k in range(1, 7):
-            src += (1.0 / (k ** 1.15)) * np.sin(k * phase)
-        breath = _fft_bandpass(rng.standard_normal(n), sr, 1800.0, 4800.0) * 0.08
-        voiced = _formant_filter(src + breath, sr, formants)
-        atk = np.minimum(1.0, t / 0.010)
-        rel = np.minimum(1.0, (dur_s - t) / max(0.018, dur_s * 0.35))
-        return voiced * atk * np.maximum(0.0, rel)
-
-    if mood == "happy":
-        # Cheerful 2-syllable musical anime sparkle
-        s1 = _syllable(580.0, 760.0, 0.088, ((660.0, 170.0, 1.0), (2100.0, 320.0, 0.55)))
-        s2 = _syllable(720.0, 960.0, 0.125, ((720.0, 180.0, 1.0), (2250.0, 320.0, 0.60)))
-        gap = np.zeros(int(0.030 * sr), dtype=np.float64)
-        sig = np.concatenate((s1 * 0.85, gap, s2))
-    elif mood == "click":
-        # Tiny playful high pip when she clicks
-        sig = _syllable(680.0, 840.0, 0.055, ((680.0, 180.0, 1.0), (2100.0, 320.0, 0.50)))
-    elif mood == "error":
-        # Gentle cute downward "aww/hups" sigh
-        sig = _syllable(520.0, 365.0, 0.21, ((440.0, 150.0, 1.0), (1180.0, 240.0, 0.45)))
-    else:
-        # "point" / presenting: bright gentle upward chirp
-        sig = _syllable(530.0, 740.0, 0.110, ((680.0, 180.0, 1.0), (1950.0, 300.0, 0.52)))
-
-    sig = _fft_lowpass(sig, sr, 3200.0, order=1.8)
-    peak = float(np.max(np.abs(sig)))
-    return sig / peak if peak > 1e-9 else sig
-
-
 # ---------------------------------------------------------------------------
-# Storyboard -> SoundEvent Timeline Extraction
+# Storyboard -> SoundEvent Timeline Extraction (Waifu UwU/Nyaa/OwO Hero Mix!)
 # ---------------------------------------------------------------------------
+
+
+_WAIFU_EVENT_KINDS = frozenset(
+    {
+        "waifu_uwu",
+        "waifu_owo",
+        "waifu_nyaa",
+        "waifu_hai",
+        "waifu_kyaa",
+        "waifu_ehehe",
+        "waifu_error",
+    }
+)
 
 
 def _screen_x_to_pan(cursor_pos: tuple[int, int] | None, screen_w: int) -> float:
@@ -578,33 +807,50 @@ def extract_sound_events(
     waifu_enabled: bool = True,
     screen_w: int = 858,
 ) -> list[SoundEvent]:
-    """Extract frame-accurate Windows XP, CRT, mouse, HDD, and waifu sound cues."""
+    """Extract frame-accurate cues with the anime waifu's UwU/Nyaa/OwO vocals as main & loudest."""
     events: list[SoundEvent] = []
     if not keyframes or not frame_starts_s:
         return events
 
-    # 1. Opening CRT power-on degauss + IDE drive spin/seek
+    # Subtle background CRT power-on + IDE drive seek
     if crt_enabled:
-        events.append(SoundEvent(time_s=0.0, kind="crt_degauss", pan=0.0, gain=0.22))
-    events.append(SoundEvent(time_s=0.04, kind="hdd_seek", pan=-0.22, gain=0.12, duration_s=0.24))
+        events.append(SoundEvent(time_s=0.0, kind="crt_degauss", pan=0.0, gain=0.14))
+    events.append(SoundEvent(time_s=0.04, kind="hdd_seek", pan=-0.22, gain=0.08, duration_s=0.22))
 
-    # 2. Opening XP chime (startup arpeggio or Critical Stop error chord)
+    # Supporting XP chime + HERO opening waifu vocalization!
+    last_waifu_t = -1.0
     if is_error:
-        events.append(SoundEvent(time_s=0.14, kind="xp_error", pan=0.0, gain=0.44))
+        events.append(SoundEvent(time_s=0.10, kind="xp_error", pan=0.0, gain=0.30))
         if waifu_enabled:
-            events.append(SoundEvent(time_s=0.34, kind="waifu_error", pan=0.32, gain=0.14))
+            events.append(SoundEvent(time_s=0.26, kind="waifu_error", pan=0.14, gain=1.00))
+            last_waifu_t = 0.26
     else:
-        events.append(SoundEvent(time_s=0.06, kind="xp_startup", pan=0.0, gain=0.38))
+        events.append(SoundEvent(time_s=0.05, kind="xp_startup", pan=0.0, gain=0.24))
+        if waifu_enabled:
+            # Iconic opening "UwU~!" right as the desktop wakes up!
+            events.append(SoundEvent(time_s=0.22, kind="waifu_uwu", pan=0.14, gain=1.00))
+            last_waifu_t = 0.22
 
     n = min(len(keyframes), len(frame_starts_s))
     last_balloon_t = -1.0
-    last_waifu_point_t = -1.0
     last_scroll_tick_t = -1.0
     last_hdd_scroll_t = -1.0
+    gallery_click_idx = 0
+    scroll_voice_idx = 0
+    point_voice_idx = 0
 
-    # Track contiguous cursor glide spans so we emit one clean smooth mouse-pad swish
     glide_start_t: float | None = None
     glide_dist = 0.0
+
+    def _emit_waifu(t_pos: float, kind: str, gain: float = 0.96, min_gap: float = 0.42) -> bool:
+        nonlocal last_waifu_t
+        if not waifu_enabled:
+            return False
+        if (t_pos - last_waifu_t) < min_gap:
+            return False
+        events.append(SoundEvent(time_s=t_pos, kind=kind, pan=0.14, gain=gain))
+        last_waifu_t = t_pos
+        return True
 
     for i in range(n):
         kf = keyframes[i]
@@ -612,9 +858,9 @@ def extract_sound_events(
         prev = keyframes[i - 1] if i > 0 else None
         next_t = float(frame_starts_s[i + 1]) if i + 1 < n else total_duration_s
         pan_cur = _screen_x_to_pan(getattr(kf, "cursor_pos", None), screen_w)
-        emitted_voice_or_chime = False
+        emitted_waifu = False
 
-        # --- Detect cursor glide runs (moving cursor while not dragging scrollbar) ---
+        # --- Cursor glide swish (subtle supporting hardware sound) ---
         moved_dist = 0.0
         if prev is not None and kf.cursor_pos is not None and prev.cursor_pos is not None:
             moved_dist = math.hypot(
@@ -632,12 +878,12 @@ def extract_sound_events(
         elif glide_start_t is not None:
             glide_dur = max(0.08, t - glide_start_t)
             if glide_dist >= 18.0:
-                swish_gain = min(0.072, 0.038 + glide_dist / 6500.0)
+                swish_gain = min(0.055, 0.028 + glide_dist / 8500.0)
                 events.append(
                     SoundEvent(
                         time_s=glide_start_t,
                         kind="mouse_glide",
-                        pan=0.28 if waifu_enabled else pan_cur,
+                        pan=0.26 if waifu_enabled else pan_cur,
                         gain=swish_gain,
                         duration_s=glide_dur,
                     )
@@ -645,103 +891,122 @@ def extract_sound_events(
             glide_start_t = None
             glide_dist = 0.0
 
-        # --- Picture & Fax Viewer button press & photo switch ---
+        # --- Picture & Fax Viewer click + cute anime reaction ("Hai~!", "Nyaa~!", "OwO?!") ---
         if kf.gallery_pressed and (prev is None or prev.gallery_pressed != kf.gallery_pressed):
-            events.append(SoundEvent(time_s=t, kind="mouse_down", pan=pan_cur, gain=0.32))
-            events.append(SoundEvent(time_s=t + 0.012, kind="xp_nav_click", pan=pan_cur, gain=0.30))
-            if waifu_enabled:
-                events.append(SoundEvent(time_s=t + 0.022, kind="waifu_click", pan=0.34, gain=0.10))
-                emitted_voice_or_chime = True
+            events.append(SoundEvent(time_s=t, kind="mouse_down", pan=pan_cur, gain=0.22))
+            events.append(SoundEvent(time_s=t + 0.012, kind="xp_nav_click", pan=pan_cur, gain=0.20))
+            click_kind = ("waifu_hai", "waifu_nyaa", "waifu_uwu")[gallery_click_idx % 3]
+            gallery_click_idx += 1
+            if _emit_waifu(t + 0.02, click_kind, gain=0.95, min_gap=0.38):
+                emitted_waifu = True
 
         if prev is not None and kf.photo_index != prev.photo_index:
-            events.append(SoundEvent(time_s=t, kind="mouse_up", pan=pan_cur, gain=0.20))
+            events.append(SoundEvent(time_s=t, kind="mouse_up", pan=pan_cur, gain=0.14))
             events.append(
                 SoundEvent(
                     time_s=t + 0.018,
                     kind="hdd_seek",
                     pan=-0.20,
-                    gain=0.12,
-                    duration_s=0.16,
+                    gain=0.08,
+                    duration_s=0.15,
                 )
             )
-            if waifu_enabled and kf.waifu_pose == "point" and (t - last_waifu_point_t) >= 0.65:
-                events.append(SoundEvent(time_s=t + 0.085, kind="waifu_point", pan=0.32, gain=0.12))
-                last_waifu_point_t = t
-                emitted_voice_or_chime = True
+            # Present the newly revealed photo with "OwO?!" or "Nyaa~!"
+            if kf.waifu_pose == "point":
+                present_kind = "waifu_owo" if (kf.photo_index % 2 == 1) else "waifu_nyaa"
+                if _emit_waifu(t + 0.42, present_kind, gain=0.96, min_gap=0.40):
+                    emitted_waifu = True
 
-        # --- Luna vertical scrollbar grab, drag ratchets, and release ---
+        # --- Luna vertical scrollbar grab, drag ratchets, and giggling/UwU while working ---
         if kf.scrollbar_pressed and (prev is None or not prev.scrollbar_pressed):
-            events.append(SoundEvent(time_s=t, kind="mouse_down", pan=pan_cur, gain=0.28))
+            events.append(SoundEvent(time_s=t, kind="mouse_down", pan=pan_cur, gain=0.20))
             last_scroll_tick_t = t - 0.04
+            scroll_kind = ("waifu_ehehe", "waifu_uwu", "waifu_nyaa")[scroll_voice_idx % 3]
+            scroll_voice_idx += 1
+            if _emit_waifu(t + 0.05, scroll_kind, gain=0.94, min_gap=0.55):
+                emitted_waifu = True
 
         if kf.scrollbar_pressed and prev is not None and kf.scroll_y != prev.scroll_y:
             scrolling_up = kf.scroll_y < prev.scroll_y
-            if (t - last_scroll_tick_t) >= 0.105:
+            if (t - last_scroll_tick_t) >= 0.115:
                 pitch = 1.18 if scrolling_up else 0.96
                 events.append(
                     SoundEvent(
                         time_s=t,
                         kind="scroll_tick",
                         pan=pan_cur,
-                        gain=0.14,
+                        gain=0.10,
                         pitch=pitch,
                     )
                 )
                 last_scroll_tick_t = t
-            if not scrolling_up and (t - last_hdd_scroll_t) >= 0.75:
+            if not scrolling_up and (t - last_hdd_scroll_t) >= 0.85:
                 events.append(
                     SoundEvent(
                         time_s=t + 0.02,
                         kind="hdd_seek",
                         pan=-0.22,
-                        gain=0.09,
-                        duration_s=0.15,
+                        gain=0.065,
+                        duration_s=0.14,
                     )
                 )
                 last_hdd_scroll_t = t
 
         if not kf.scrollbar_pressed and prev is not None and prev.scrollbar_pressed:
-            events.append(SoundEvent(time_s=t, kind="mouse_up", pan=pan_cur, gain=0.18))
+            events.append(SoundEvent(time_s=t, kind="mouse_up", pan=pan_cur, gain=0.14))
 
-        # --- Waifu pose celebrations & XP speech balloon pop ---
+        # --- Waifu finale celebration ("Kyaa~! UwU~!") ---
         if prev is not None and kf.waifu_pose == "happy" and prev.waifu_pose != "happy":
-            events.append(SoundEvent(time_s=t, kind="xp_tada", pan=0.05, gain=0.34))
-            if waifu_enabled:
-                events.append(SoundEvent(time_s=t + 0.08, kind="waifu_happy", pan=0.32, gain=0.14))
-            emitted_voice_or_chime = True
+            events.append(SoundEvent(time_s=t, kind="xp_tada", pan=0.0, gain=0.24))
+            if _emit_waifu(t + 0.04, "waifu_kyaa", gain=1.00, min_gap=0.30):
+                emitted_waifu = True
+                # Follow up with a triumphant signature "UwU~!" if timeline allows
+                if t + 0.56 < total_duration_s - 0.25:
+                    _emit_waifu(t + 0.52, "waifu_uwu", gain=1.00, min_gap=0.40)
 
+        # --- Waifu presenting ("OwO?!" / "Nyaa~!" / "Hai~!") ---
         elif (
-            waifu_enabled
-            and prev is not None
+            prev is not None
             and kf.waifu_pose == "point"
             and prev.waifu_pose != "point"
-            and (t - last_waifu_point_t) >= 0.85
         ):
-            events.append(SoundEvent(time_s=t + 0.025, kind="waifu_point", pan=0.32, gain=0.12))
-            last_waifu_point_t = t
-            emitted_voice_or_chime = True
+            p_kind = ("waifu_nyaa", "waifu_owo", "waifu_hai")[point_voice_idx % 3]
+            point_voice_idx += 1
+            if _emit_waifu(t + 0.04, p_kind, gain=0.96, min_gap=0.55):
+                emitted_waifu = True
 
+        # --- Second shy "OwO?!" reaction on error card when she says "Kokeile uudestaan!" ---
+        if (
+            is_error
+            and prev is not None
+            and kf.waifu_speech
+            and kf.waifu_speech != prev.waifu_speech
+        ):
+            if _emit_waifu(t + 0.04, "waifu_owo", gain=0.94, min_gap=0.55):
+                emitted_waifu = True
+
+        # --- Subtle XP balloon pop only when she isn't speaking right there ---
         if (
             waifu_enabled
-            and not emitted_voice_or_chime
+            and not emitted_waifu
             and i > 0
             and kf.waifu_speech
             and prev is not None
             and kf.waifu_speech != prev.waifu_speech
-            and kf.waifu_speech != "Klik!"
-            and (t - last_balloon_t) >= 0.55
+            and "Klik" not in kf.waifu_speech
+            and (t - last_balloon_t) >= 0.65
+            and (t - last_waifu_t) >= 0.35
         ):
-            events.append(SoundEvent(time_s=t, kind="xp_balloon_pop", pan=0.26, gain=0.095))
+            events.append(SoundEvent(time_s=t, kind="xp_balloon_pop", pan=0.22, gain=0.075))
             last_balloon_t = t
 
-        # Flush any open glide at the end of timeline
         if i == n - 1 and glide_start_t is not None and glide_dist >= 18.0:
             events.append(
                 SoundEvent(
                     time_s=glide_start_t,
                     kind="mouse_glide",
-                    pan=0.28 if waifu_enabled else pan_cur,
-                    gain=min(0.072, 0.038 + glide_dist / 6500.0),
+                    pan=0.26 if waifu_enabled else pan_cur,
+                    gain=min(0.055, 0.028 + glide_dist / 8500.0),
                     duration_s=max(0.08, next_t - glide_start_t),
                 )
             )
@@ -751,8 +1016,18 @@ def extract_sound_events(
 
 
 # ---------------------------------------------------------------------------
-# Full Soundtrack Mixer & WAV Encoder
+# Full Soundtrack Mixer (Waifu Hero Bus + Sidechain Ducking + WAV Encoder)
 # ---------------------------------------------------------------------------
+
+
+def _smooth_envelope(mono: np.ndarray, window_ms: float = 28.0, sr: int = SAMPLE_RATE) -> np.ndarray:
+    """Fast moving-average amplitude envelope for sidechain ducking."""
+    win = max(16, int(round(window_ms * sr / 1000.0)))
+    rect = np.abs(mono)
+    cs = np.cumsum(np.pad(rect, (win, 0)))
+    env = (cs[win:] - cs[:-win]) / float(win)
+    peak = float(np.max(env))
+    return env / peak if peak > 1e-6 else env
 
 
 def synthesize_xp_soundtrack(
@@ -766,7 +1041,7 @@ def synthesize_xp_soundtrack(
     screen_w: int = 858,
     sr: int = SAMPLE_RATE,
 ) -> tuple[np.ndarray, list[SoundEvent]]:
-    """Synthesize a mastered stereo float64 soundtrack array ``(N, 2)`` in ``[-1, 1]``."""
+    """Synthesize a mastered stereo float64 soundtrack with waifu UwUs as main & loudest."""
     n_samples = max(int(0.25 * sr), int(round(total_duration_s * sr)))
     events = extract_sound_events(
         keyframes,
@@ -778,17 +1053,19 @@ def synthesize_xp_soundtrack(
         screen_w=screen_w,
     )
 
-    # Separate dry hardware/ambient bus and wet chime/voice bus for lush room ambience
-    dry_bus = _synth_crt_room_bed(n_samples, crt_enabled=crt_enabled, sr=sr)
-    wet_bus = np.zeros((n_samples, 2), dtype=np.float64)
+    # 3-bus architecture: Hardware/CRT bed, Windows XP chimes, and HERO Waifu vocals
+    hw_bus = _synth_crt_room_bed(n_samples, crt_enabled=crt_enabled, sr=sr)
+    xp_bus = np.zeros((n_samples, 2), dtype=np.float64)
+    waifu_bus = np.zeros((n_samples, 2), dtype=np.float64)
 
-    # Cache static one-shot synths for speed
     cache: dict[str, np.ndarray] = {}
 
     def _get(name: str) -> np.ndarray:
         arr = cache.get(name)
         if arr is None:
-            if name == "crt_degauss":
+            if name in _WAIFU_EVENT_KINDS:
+                arr = _synth_waifu_voice(name, sr=sr)
+            elif name == "crt_degauss":
                 arr = _synth_crt_degauss(sr=sr)
             elif name == "xp_startup":
                 arr = _synth_xp_startup_chime(sr=sr)
@@ -804,49 +1081,49 @@ def synthesize_xp_soundtrack(
                 arr = _synth_mouse_click(press=True, sr=sr)
             elif name == "mouse_up":
                 arr = _synth_mouse_click(press=False, sr=sr)
-            elif name == "waifu_happy":
-                arr = _synth_waifu_chirp("happy", sr=sr)
-            elif name == "waifu_point":
-                arr = _synth_waifu_chirp("point", sr=sr)
-            elif name == "waifu_click":
-                arr = _synth_waifu_chirp("click", sr=sr)
-            elif name == "waifu_error":
-                arr = _synth_waifu_chirp("error", sr=sr)
             else:
                 arr = np.zeros(0, dtype=np.float64)
             cache[name] = arr
         return arr
 
     for idx, ev in enumerate(events):
-        if ev.kind == "mouse_glide":
+        if ev.kind in _WAIFU_EVENT_KINDS:
+            _mix_into(waifu_bus, ev.time_s, _get(ev.kind), gain=ev.gain, pan=ev.pan, sr=sr)
+        elif ev.kind == "mouse_glide":
             sig = _synth_mouse_pad_swish(ev.duration_s or 0.25, seed=300 + idx, sr=sr)
-            _mix_into(dry_bus, ev.time_s, sig, gain=ev.gain, pan=ev.pan, sr=sr)
+            _mix_into(hw_bus, ev.time_s, sig, gain=ev.gain, pan=ev.pan, sr=sr)
         elif ev.kind == "scroll_tick":
             sig = _synth_scroll_tick(pitch=ev.pitch, sr=sr)
-            _mix_into(dry_bus, ev.time_s, sig, gain=ev.gain, pan=ev.pan, sr=sr)
+            _mix_into(hw_bus, ev.time_s, sig, gain=ev.gain, pan=ev.pan, sr=sr)
         elif ev.kind == "hdd_seek":
             sig = _synth_hdd_seek_burst(ev.duration_s or 0.20, seed=500 + idx, sr=sr)
-            _mix_into(dry_bus, ev.time_s, sig, gain=ev.gain, pan=ev.pan, sr=sr)
+            _mix_into(hw_bus, ev.time_s, sig, gain=ev.gain, pan=ev.pan, sr=sr)
         elif ev.kind in ("crt_degauss", "mouse_down", "mouse_up"):
-            _mix_into(dry_bus, ev.time_s, _get(ev.kind), gain=ev.gain, pan=ev.pan, sr=sr)
+            _mix_into(hw_bus, ev.time_s, _get(ev.kind), gain=ev.gain, pan=ev.pan, sr=sr)
         else:
-            # XP chimes & waifu voice cues get warm early-reflection studio polish
-            _mix_into(wet_bus, ev.time_s, _get(ev.kind), gain=ev.gain, pan=ev.pan, sr=sr)
+            _mix_into(xp_bus, ev.time_s, _get(ev.kind), gain=ev.gain, pan=ev.pan, sr=sr)
 
-    mix = dry_bus + _apply_stereo_room(wet_bus, sr=sr, wet=0.18)
+    bg_mix = hw_bus + _apply_stereo_room(xp_bus, sr=sr, wet=0.16)
 
-    # Gentle soft limiter (tanh) + tasteful master peak leveling (-2.5 dBFS ceiling)
-    mix = np.tanh(mix * 1.18) / 1.18
+    if waifu_enabled and float(np.max(np.abs(waifu_bus))) > 1e-6:
+        # Subtle sidechain ducking on background XP/CRT sounds when waifu says UwU/Nyaa/OwO!
+        waifu_env = _smooth_envelope(0.5 * (waifu_bus[:, 0] + waifu_bus[:, 1]), window_ms=32.0, sr=sr)
+        duck = (1.0 - 0.45 * np.minimum(1.0, waifu_env * 2.2))[:, None]
+        waifu_polished = _apply_stereo_room(waifu_bus, sr=sr, wet=0.12)
+        mix = bg_mix * duck + waifu_polished
+    else:
+        mix = bg_mix
+
+    # Gentle soft limiter + crisp -1.2 dBFS master leveling so waifu UwUs punch loud & clear
+    mix = np.tanh(mix * 1.15) / 1.15
     peak = float(np.max(np.abs(mix))) if mix.size else 0.0
-    target_peak = 0.76
+    target_peak = 0.87 if waifu_enabled else 0.76
     if peak > 1e-6:
-        # Never over-boost quiet ambient beds; only boost up to +6 dB or attenuate peaks
-        scale = min(2.0, target_peak / peak)
+        scale = min(2.2, target_peak / peak)
         mix = mix * scale
 
-    # Clean anti-pop fade-in (12ms) and fade-out (90ms)
     fade_in = min(n_samples // 4, int(0.012 * sr))
-    fade_out = min(n_samples // 3, int(0.090 * sr))
+    fade_out = min(n_samples // 3, int(0.085 * sr))
     if fade_in > 1:
         mix[:fade_in] *= np.linspace(0.0, 1.0, fade_in)[:, None]
     if fade_out > 1:

@@ -899,7 +899,7 @@ class CardRenderer:
             scene.win_y + min(scene.win_h - 32, max(64, int(scene.win_h * 0.34))),
         )
         default_pose = "work" if scene.icon_kind == "error" else "point"
-        default_speech = "Hups! Virhe..." if scene.icon_kind == "error" else "Ole hyvä! ~"
+        default_speech = "Uuu... Virhe!" if scene.icon_kind == "error" else "Ole hyvä! UwU~"
         screen_img, _ = self.compose_desktop_frame(
             scene,
             body_canvas,

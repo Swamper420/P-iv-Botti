@@ -227,7 +227,7 @@ def _build_storyboard(
                 net_rx=True,
                 net_tx=False,
                 waifu_pose="idle",
-                waifu_speech="Katsotaan kuvat!",
+                waifu_speech="UwU! Katsotaan!",
             )
         )
 
@@ -244,7 +244,7 @@ def _build_storyboard(
             end_kind="hand",
             tick_offset=1,
             waifu_pose="work",
-            waifu_speech="Klikataan...",
+            waifu_speech="Klikataan~",
         )
 
         # 3. Click through every remaining camera angle (1 -> 2 -> ... -> N-1)
@@ -262,7 +262,7 @@ def _build_storyboard(
                     net_tx=True,
                     waifu_pose="work",
                     waifu_lean_x=-4,
-                    waifu_speech="Klikataan...",
+                    waifu_speech="Klikataan~",
                 )
             )
             frames.append(
@@ -278,9 +278,10 @@ def _build_storyboard(
                     waifu_pose="work",
                     waifu_bob_y=-3,
                     waifu_lean_x=-6,
-                    waifu_speech="Klik!",
+                    waifu_speech="Hai! Klik~",
                 )
             )
+            photo_tag = "OwO" if (next_idx % 2 == 1) else "Nyaa~"
             frames.append(
                 _Keyframe(
                     duration_ms=1550,
@@ -293,7 +294,7 @@ def _build_storyboard(
                     net_tx=(next_idx % 2 == 0),
                     waifu_pose="point",
                     waifu_bob_y=-1,
-                    waifu_speech=f"Kuva {next_idx + 1}/{scene.gallery_count}!",
+                    waifu_speech=f"{photo_tag} {next_idx + 1}/{scene.gallery_count}!",
                 )
             )
 
@@ -362,7 +363,7 @@ def _build_storyboard(
                         net_tx=False,
                         waifu_pose="happy" if s == stops else "point",
                         waifu_bob_y=-1,
-                        waifu_speech="Tässä tiedot! ~" if s == stops else "Katso nämä!",
+                        waifu_speech="Valmis! UwU~" if s == stops else "OwO Katso!",
                     )
                 )
                 prev_y = target_y
@@ -376,7 +377,7 @@ def _build_storyboard(
                 step_ms=return_ms,
                 photo_index=last_photo,
                 tick_offset=60,
-                waifu_speech="Takaisin ylös~",
+                waifu_speech="Takaisin! UwU~",
             )
             frames.append(
                 _Keyframe(
@@ -388,7 +389,7 @@ def _build_storyboard(
                     net_rx=True,
                     net_tx=True,
                     waifu_pose="idle",
-                    waifu_speech="Katsotaan kuvat!",
+                    waifu_speech="UwU! Katsotaan!",
                 )
             )
         else:
@@ -403,7 +404,7 @@ def _build_storyboard(
                     net_rx=True,
                     net_tx=True,
                     waifu_pose="happy",
-                    waifu_speech="Valmis! ~",
+                    waifu_speech="Valmis! UwU~",
                 )
             )
         return frames
@@ -419,7 +420,7 @@ def _build_storyboard(
                 net_tx=False,
                 cmd_cursor_on=True,
                 waifu_pose="idle",
-                waifu_speech="Tarkistetaan!",
+                waifu_speech="UwU! Tarkistetaan!",
             )
         )
         frames.append(
@@ -433,7 +434,7 @@ def _build_storyboard(
                 cmd_cursor_on=False,
                 waifu_pose="point",
                 waifu_bob_y=-1,
-                waifu_speech="Katsotaan loput!",
+                waifu_speech="Nyaa~ Loput!",
             )
         )
 
@@ -448,7 +449,7 @@ def _build_storyboard(
             photo_index=0,
             tick_offset=2,
             waifu_pose="work",
-            waifu_speech="Vieritetään...",
+            waifu_speech="Ehehe~ Vieritän!",
         )
         frames.append(
             _Keyframe(
@@ -462,7 +463,7 @@ def _build_storyboard(
                 cmd_cursor_on=True,
                 waifu_pose="work",
                 waifu_lean_x=-5,
-                waifu_speech="Vieritetään...",
+                waifu_speech="Ehehe~ Vieritän!",
             )
         )
 
@@ -479,7 +480,7 @@ def _build_storyboard(
                 steps=drag_steps,
                 step_ms=drag_ms,
                 tick_offset=10 * s,
-                waifu_speech="Vieritetään...",
+                waifu_speech="Ehehe~ Vieritän!",
             )
             stop_pt = _scrollbar_thumb_center(scene, target_y)
             hold_ms = 2300 if s == num_stops else 1800
@@ -496,7 +497,7 @@ def _build_storyboard(
                     cmd_cursor_on=True,
                     waifu_pose="happy" if is_last else "point",
                     waifu_bob_y=-1,
-                    waifu_speech="Valmis! ~" if is_last else "Katso nämä!",
+                    waifu_speech="Valmis! UwU~" if is_last else "OwO Katso!",
                 )
             )
             frames.append(
@@ -511,7 +512,7 @@ def _build_storyboard(
                     cmd_cursor_on=False,
                     waifu_pose="happy" if is_last else "idle",
                     waifu_bob_y=0,
-                    waifu_speech="Valmis! ~" if is_last else "Katso nämä!",
+                    waifu_speech="Valmis! UwU~" if is_last else "OwO Katso!",
                 )
             )
             prev_y = target_y
@@ -524,7 +525,7 @@ def _build_storyboard(
             steps=return_steps,
             step_ms=return_ms,
             tick_offset=70,
-            waifu_speech="Takaisin ylös~",
+            waifu_speech="Takaisin! UwU~",
         )
         frames.append(
             _Keyframe(
@@ -537,7 +538,7 @@ def _build_storyboard(
                 net_tx=True,
                 cmd_cursor_on=True,
                 waifu_pose="idle",
-                waifu_speech="Tarkistetaan!",
+                waifu_speech="UwU! Tarkistetaan!",
             )
         )
         return frames
@@ -554,7 +555,7 @@ def _build_storyboard(
             cmd_cursor_on=True,
             waifu_pose="work",
             waifu_lean_x=-3,
-            waifu_speech="Hups! Virhe..." if is_err else "Hetkinen...",
+            waifu_speech="Uuu... Virhe!" if is_err else "UwU! Hetkinen...",
         )
     )
     _add_cursor_glide(
@@ -567,21 +568,21 @@ def _build_storyboard(
         photo_index=0,
         tick_offset=1,
         waifu_pose="work",
-        waifu_speech="Hups! Virhe..." if is_err else "Avataan...",
+        waifu_speech="Uuu... Virhe!" if is_err else "UwU! Avataan~",
     )
     if is_err:
         idle_states = (
-            (650, True, True, True, "work", 0, "Hups! Virhe..."),
-            (650, False, True, False, "idle", -1, "Hups! Virhe..."),
-            (650, True, False, True, "work", 0, "Kokeile uudestaan!"),
-            (650, False, False, False, "idle", -1, "Kokeile uudestaan!"),
+            (650, True, True, True, "work", 0, "Uuu... Virhe!"),
+            (650, False, True, False, "idle", -1, "Uuu... Virhe!"),
+            (650, True, False, True, "work", 0, "OwO? Kokeile taas!"),
+            (650, False, False, False, "idle", -1, "OwO? Kokeile taas!"),
         )
     else:
         idle_states = (
-            (650, True, True, True, "point", -1, "Ole hyvä!"),
-            (650, False, True, False, "point", 0, "Ole hyvä!"),
-            (650, True, False, True, "happy", -2, "Valmis! ~"),
-            (650, False, False, False, "happy", 0, "Valmis! ~"),
+            (650, True, True, True, "point", -1, "Nyaa~ Ole hyvä!"),
+            (650, False, True, False, "point", 0, "Nyaa~ Ole hyvä!"),
+            (650, True, False, True, "happy", -2, "Valmis! UwU~"),
+            (650, False, False, False, "happy", 0, "Valmis! UwU~"),
         )
     for dur, rx, tx, cmd_on, w_pose, w_bob, w_speech in idle_states:
         frames.append(
