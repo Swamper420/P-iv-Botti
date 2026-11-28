@@ -1,0 +1,651 @@
+"""Parametric vintage beige CRT monitor SVG generator and glass screen compositor."""
+
+from __future__ import annotations
+
+import functools
+from dataclasses import dataclass
+from io import BytesIO
+import logging
+from pathlib import Path
+import shutil
+import subprocess
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+LOGGER = logging.getLogger(__name__)
+
+ASSETS_DIR = Path(__file__).resolve().parent / "assets"
+DEFAULT_SVG_ASSET_PATH = ASSETS_DIR / "crt_monitor.svg"
+
+
+@dataclass(frozen=True)
+class CRTGeometry:
+    """Exact pixel coordinates of the CRT monitor housing and inner glass screen."""
+
+    total_w: int
+    total_h: int
+    desk_x: int
+    desk_top: int
+    desk_bot: int
+    stand_h: int
+    body_x: int
+    body_y: int
+    body_w: int
+    body_h: int
+    outer_r: int
+    bezel_side: int
+    bezel_top: int
+    bezel_bottom: int
+    screen_x: int
+    screen_y: int
+    screen_w: int
+    screen_h: int
+    tube_r: int
+
+    @property
+    def vertical_chrome(self) -> int:
+        return self.total_h - self.screen_h
+
+    @property
+    def horizontal_chrome(self) -> int:
+        return self.total_w - self.screen_w
+
+
+def compute_crt_geometry(
+    total_w: int,
+    screen_h: int,
+    *,
+    max_total_h: int | None = None,
+) -> CRTGeometry:
+    """Compute proportional CRT monitor geometry for a target output width and screen height."""
+    w = max(300, int(total_w))
+    scale = max(0.55, min(1.35, w / 800.0))
+
+    desk_x = max(5, int(round(8 * scale)))
+    desk_top = max(4, int(round(6 * scale)))
+    desk_bot = max(4, int(round(6 * scale)))
+    stand_h = max(10, int(round(14 * scale)))
+
+    bezel_side = max(20, int(round(34 * scale)))
+    bezel_top = max(18, int(round(30 * scale)))
+    bezel_bottom = max(40, int(round(56 * scale)))
+
+    outer_r = max(10, int(round(16 * scale)))
+    tube_r = max(6, int(round(10 * scale)))
+
+    body_x = desk_x
+    body_y = desk_top
+    body_w = w - 2 * desk_x
+
+    screen_x = body_x + bezel_side
+    screen_y = body_y + bezel_top
+    screen_w = max(160, body_w - 2 * bezel_side)
+
+    vert_chrome = desk_top + bezel_top + bezel_bottom + stand_h + desk_bot
+    eff_screen_h = max(120, int(screen_h))
+    if max_total_h is not None:
+        max_h = max(160, int(max_total_h))
+        if eff_screen_h + vert_chrome > max_h:
+            # Keep bezel slightly tighter if max_total_h is very constrained
+            avail_for_screen = max_h - vert_chrome
+            if avail_for_screen < 120:
+                bezel_top = max(12, bezel_top // 2)
+                bezel_bottom = max(26, int(bezel_bottom * 0.65))
+                stand_h = max(6, stand_h // 2)
+                screen_y = body_y + bezel_top
+                vert_chrome = desk_top + bezel_top + bezel_bottom + stand_h + desk_bot
+            eff_screen_h = max(80, max_h - vert_chrome)
+
+    body_h = bezel_top + eff_screen_h + bezel_bottom
+    total_h = desk_top + body_h + stand_h + desk_bot
+
+    return CRTGeometry(
+        total_w=w,
+        total_h=total_h,
+        desk_x=desk_x,
+        desk_top=desk_top,
+        desk_bot=desk_bot,
+        stand_h=stand_h,
+        body_x=body_x,
+        body_y=body_y,
+        body_w=body_w,
+        body_h=body_h,
+        outer_r=outer_r,
+        bezel_side=bezel_side,
+        bezel_top=bezel_top,
+        bezel_bottom=bezel_bottom,
+        screen_x=screen_x,
+        screen_y=screen_y,
+        screen_w=screen_w,
+        screen_h=eff_screen_h,
+        tube_r=tube_r,
+    )
+
+
+def build_crt_monitor_svg(geo: CRTGeometry) -> str:
+    """Generate a rich, parametric vintage beige CRT monitor SVG shell.
+
+    The inner glass aperture is left dark/recessed so the rendered Windows XP
+    desktop screen can be composited cleanly into (screen_x, screen_y, screen_w, screen_h).
+    """
+    w = geo.total_w
+    h = geo.total_h
+    bx, by, bw, bh = geo.body_x, geo.body_y, geo.body_w, geo.body_h
+    sx, sy, sw, sh = geo.screen_x, geo.screen_y, geo.screen_w, geo.screen_h
+    r = geo.outer_r
+    tr = geo.tube_r
+
+    # Recessed outer bevel frame coordinates around the screen
+    chamfer = max(8, min(14, int(geo.bezel_side * 0.42)))
+    gasket = max(4, min(7, int(geo.bezel_side * 0.20)))
+
+    cx1 = sx - chamfer - gasket
+    cy1 = sy - chamfer - gasket
+    cx2 = sx + sw + chamfer + gasket
+    cy2 = sy + sh + chamfer + gasket
+
+    gx1 = sx - gasket
+    gy1 = sy - gasket
+    gx2 = sx + sw + gasket
+    gy2 = sy + sh + gasket
+    gw = gx2 - gx1
+    gh = gy2 - gy1
+
+    # Pedestal / swivel stand geometry at bottom center
+    stand_top_y = by + bh - 2
+    neck_w = int(bw * 0.36)
+    neck_x = bx + (bw - neck_w) // 2
+    foot_w = int(bw * 0.56)
+    foot_x = bx + (bw - foot_w) // 2
+    foot_y = stand_top_y + max(4, geo.stand_h // 2)
+    foot_h = max(6, geo.stand_h - max(3, geo.stand_h // 3))
+
+    # Chin layout coordinates
+    chin_y = cy2 + 2
+    chin_h = max(26, (by + bh) - chin_y - 4)
+    chin_mid_y = chin_y + chin_h * 0.48
+
+    # Top subtle louver vents
+    vent_lines: list[str] = []
+    vent_y = by + max(5, int(geo.bezel_top * 0.26))
+    vent_w = max(42, int(bw * 0.14))
+    for side_x in (bx + r + 14, bx + bw - r - 14 - vent_w):
+        for i in range(3):
+            vy = vent_y + i * 3
+            vent_lines.append(
+                f'<line x1="{side_x}" y1="{vy}" x2="{side_x + vent_w}" y2="{vy}" '
+                f'stroke="#9e9581" stroke-width="1.2" stroke-linecap="round" opacity="0.65"/>'
+            )
+            vent_lines.append(
+                f'<line x1="{side_x}" y1="{vy + 1.1}" x2="{side_x + vent_w}" y2="{vy + 1.1}" '
+                f'stroke="#f0ebdc" stroke-width="0.9" stroke-linecap="round" opacity="0.65"/>'
+            )
+    vents_svg = "\n    ".join(vent_lines)
+
+    # TCO'99 style micro compliance badge on left of chin
+    tco_x = sx + 2
+    tco_w = 38
+    tco_h = 15
+    tco_y = chin_mid_y - tco_h / 2
+
+    # Brand nameplate in center of chin
+    brand_cx = w / 2.0
+    brand_font = max(10, min(13, int(chin_h * 0.34)))
+    model_font = max(7, min(8, int(chin_h * 0.22)))
+    plate_w = max(130, int(brand_font * 11.0))
+    plate_h = max(22, int(chin_h * 0.72))
+    plate_x = brand_cx - plate_w / 2.0
+    plate_y = chin_mid_y - plate_h / 2.0
+
+    # OSD buttons + Power button + Green LED on right side of chin
+    led_r = max(3.2, min(4.6, chin_h * 0.115))
+    led_cx = sx + sw - 6
+    led_cy = chin_mid_y
+
+    pwr_r = max(6.5, min(8.8, chin_h * 0.23))
+    pwr_cx = led_cx - led_r - pwr_r - 11
+    pwr_cy = chin_mid_y
+
+    # 4 OSD tactile buttons to the left of power button
+    btn_w = max(14, min(19, int(chin_h * 0.46)))
+    btn_h = max(6.5, min(8.5, int(chin_h * 0.24)))
+    btn_gap = 6
+    osd_right = pwr_cx - pwr_r - 16
+    osd_labels = ("MENU", "-", "+", "AUTO")
+    osd_parts: list[str] = []
+    for idx, lbl in enumerate(osd_labels):
+        rev_idx = len(osd_labels) - 1 - idx
+        bx_btn = osd_right - (rev_idx + 1) * btn_w - rev_idx * btn_gap
+        by_btn = chin_mid_y - btn_h / 2.0 - 3.0
+        osd_parts.append(
+            f'<rect x="{bx_btn - 1:.1f}" y="{by_btn - 1:.1f}" width="{btn_w + 2:.1f}" '
+            f'height="{btn_h + 2:.1f}" rx="2.5" fill="#8b826f"/>'
+        )
+        osd_parts.append(
+            f'<rect x="{bx_btn:.1f}" y="{by_btn:.1f}" width="{btn_w:.1f}" '
+            f'height="{btn_h:.1f}" rx="2" fill="url(#osdBtnGrad)" stroke="#f1ecde" stroke-width="0.6"/>'
+        )
+        osd_parts.append(
+            f'<text x="{bx_btn + btn_w / 2:.1f}" y="{by_btn + btn_h + 7.2:.1f}" '
+            f'text-anchor="middle" font-family="Liberation Sans, DejaVu Sans, sans-serif" '
+            f'font-size="6.0" font-weight="700" fill="#5e5749" letter-spacing="0.3">{lbl}</text>'
+        )
+    osd_svg = "\n    ".join(osd_parts)
+
+    # Molded casing seam inset
+    seam = 6
+
+    return f'''<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">
+  <defs>
+    <!-- Dark desk studio backdrop -->
+    <radialGradient id="deskBg" cx="50%" cy="42%" r="72%">
+      <stop offset="0%" stop-color="#262421"/>
+      <stop offset="65%" stop-color="#181614"/>
+      <stop offset="100%" stop-color="#0f0e0d"/>
+    </radialGradient>
+
+    <!-- Warm 2001 vintage beige ABS CRT plastic housing -->
+    <linearGradient id="beigeBody" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ebe5d3"/>
+      <stop offset="18%" stop-color="#ddd6c2"/>
+      <stop offset="55%" stop-color="#cfc7b0"/>
+      <stop offset="88%" stop-color="#bfb69e"/>
+      <stop offset="100%" stop-color="#ada48b"/>
+    </linearGradient>
+
+    <!-- Top ambient sheen on front bezel -->
+    <linearGradient id="bezelSheen" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.34"/>
+      <stop offset="10%" stop-color="#ffffff" stop-opacity="0.06"/>
+      <stop offset="88%" stop-color="#000000" stop-opacity="0.0"/>
+      <stop offset="100%" stop-color="#3a3428" stop-opacity="0.22"/>
+    </linearGradient>
+
+    <!-- Stand neck and swivel base gradients -->
+    <linearGradient id="standNeck" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#655e50"/>
+      <stop offset="45%" stop-color="#8c8370"/>
+      <stop offset="100%" stop-color="#5d574a"/>
+    </linearGradient>
+    <linearGradient id="standFoot" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#d5cdb9"/>
+      <stop offset="50%" stop-color="#bbb29a"/>
+      <stop offset="100%" stop-color="#8a816e"/>
+    </linearGradient>
+
+    <!-- Chamfered inner bezel slopes (3D overhead studio lighting) -->
+    <linearGradient id="slopeTop" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#9e9580"/>
+      <stop offset="100%" stop-color="#706958"/>
+    </linearGradient>
+    <linearGradient id="slopeLeft" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#b8af99"/>
+      <stop offset="100%" stop-color="#8b836f"/>
+    </linearGradient>
+    <linearGradient id="slopeBottom" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#c4bba5"/>
+      <stop offset="45%" stop-color="#e5dfd0"/>
+      <stop offset="100%" stop-color="#ece6d6"/>
+    </linearGradient>
+    <linearGradient id="slopeRight" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#bdb49f"/>
+      <stop offset="100%" stop-color="#ddd6c3"/>
+    </linearGradient>
+
+    <!-- Dark tube rubber surround -->
+    <linearGradient id="tubeGasket" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#191817"/>
+      <stop offset="50%" stop-color="#262422"/>
+      <stop offset="100%" stop-color="#35322e"/>
+    </linearGradient>
+
+    <!-- Metallic recessed brand nameplate -->
+    <linearGradient id="plateGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#b9b19c"/>
+      <stop offset="18%" stop-color="#d8d1be"/>
+      <stop offset="82%" stop-color="#ccc4af"/>
+      <stop offset="100%" stop-color="#ece6d6"/>
+    </linearGradient>
+
+    <!-- OSD button face -->
+    <linearGradient id="osdBtnGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#e8e2d1"/>
+      <stop offset="65%" stop-color="#cbc3ae"/>
+      <stop offset="100%" stop-color="#b3aa93"/>
+    </linearGradient>
+
+    <!-- Power button face -->
+    <radialGradient id="pwrBtnGrad" cx="35%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#efeade"/>
+      <stop offset="60%" stop-color="#cbc2ac"/>
+      <stop offset="100%" stop-color="#9e9580"/>
+    </radialGradient>
+
+    <!-- Phosphor green Power LED + glow -->
+    <radialGradient id="ledCore" cx="35%" cy="35%" r="65%">
+      <stop offset="0%" stop-color="#caffb8"/>
+      <stop offset="35%" stop-color="#45f52f"/>
+      <stop offset="78%" stop-color="#12a30a"/>
+      <stop offset="100%" stop-color="#074d04"/>
+    </radialGradient>
+    <radialGradient id="ledHalo" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#48ff38" stop-opacity="0.62"/>
+      <stop offset="45%" stop-color="#2de01e" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#1fbf11" stop-opacity="0.0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Studio desk backdrop -->
+  <rect x="0" y="0" width="{w}" height="{h}" fill="url(#deskBg)"/>
+
+  <!-- Soft cast shadow under monitor stand -->
+  <ellipse cx="{w / 2:.1f}" cy="{h - max(3, geo.desk_bot // 2):.1f}" rx="{foot_w * 0.56:.1f}" ry="{max(4, geo.desk_bot):.1f}" fill="#000000" opacity="0.65"/>
+
+  <!-- Monitor swivel stand neck & base -->
+  <path d="M {neck_x} {stand_top_y} L {neck_x + neck_w} {stand_top_y} L {neck_x + neck_w - 8} {foot_y + 2} L {neck_x + 8} {foot_y + 2} Z" fill="url(#standNeck)"/>
+  <rect x="{foot_x}" y="{foot_y}" width="{foot_w}" height="{foot_h}" rx="4" fill="url(#standFoot)" stroke="#6e6656" stroke-width="1"/>
+  <line x1="{foot_x + 6}" y1="{foot_y + 1.5}" x2="{foot_x + foot_w - 6}" y2="{foot_y + 1.5}" stroke="#ebe5d5" stroke-width="1" opacity="0.6"/>
+
+  <!-- Drop shadow behind CRT chassis -->
+  <rect x="{bx + 2}" y="{by + 4}" width="{bw}" height="{bh}" rx="{r}" fill="#000000" opacity="0.48"/>
+
+  <!-- Main Beige CRT Monitor Chassis -->
+  <rect x="{bx}" y="{by}" width="{bw}" height="{bh}" rx="{r}" fill="url(#beigeBody)" stroke="#6b6354" stroke-width="1.5"/>
+  <rect x="{bx + 1}" y="{by + 1}" width="{bw - 2}" height="{bh - 2}" rx="{max(4, r - 1)}" fill="url(#bezelSheen)"/>
+
+  <!-- Top-left crisp molded plastic edge highlight -->
+  <path d="M {bx + r} {by + 1.5} L {bx + bw - r} {by + 1.5}" stroke="#f7f3e8" stroke-width="1.4" opacity="0.8"/>
+  <path d="M {bx + 1.5} {by + r} L {bx + 1.5} {by + bh - r}" stroke="#f0eadb" stroke-width="1.2" opacity="0.55"/>
+
+  <!-- Subtle outer molded fascia contour seam -->
+  <rect x="{bx + seam}" y="{by + seam}" width="{bw - seam * 2}" height="{bh - seam * 2}" rx="{max(4, r - 4)}" fill="none" stroke="#9e9682" stroke-width="1" opacity="0.52"/>
+  <rect x="{bx + seam + 1}" y="{by + seam + 1}" width="{bw - seam * 2 - 2}" height="{bh - seam * 2 - 2}" rx="{max(4, r - 5)}" fill="none" stroke="#f2ede0" stroke-width="0.9" opacity="0.55"/>
+
+  <!-- Subtle top ventilation grooves -->
+  {vents_svg}
+
+  <!-- Deep 4-sided 3D chamfered recessed bezel sloping toward CRT glass -->
+  <!-- Top slope -->
+  <polygon points="{cx1},{cy1} {cx2},{cy1} {gx2},{gy1} {gx1},{gy1}" fill="url(#slopeTop)"/>
+  <!-- Left slope -->
+  <polygon points="{cx1},{cy1} {gx1},{gy1} {gx1},{gy2} {cx1},{cy2}" fill="url(#slopeLeft)"/>
+  <!-- Bottom slope -->
+  <polygon points="{cx1},{cy2} {gx1},{gy2} {gx2},{gy2} {cx2},{cy2}" fill="url(#slopeBottom)"/>
+  <!-- Right slope -->
+  <polygon points="{cx2},{cy1} {cx2},{cy2} {gx2},{gy2} {gx2},{gy1}" fill="url(#slopeRight)"/>
+
+  <!-- Crisp chamfer crease lines -->
+  <rect x="{cx1}" y="{cy1}" width="{cx2 - cx1}" height="{cy2 - cy1}" rx="4" fill="none" stroke="#857c69" stroke-width="1" opacity="0.75"/>
+  <line x1="{cx1 + 1}" y1="{cy2 + 1}" x2="{cx2}" y2="{cy2 + 1}" stroke="#f4efe2" stroke-width="1.1" opacity="0.8"/>
+  <line x1="{cx2 + 1}" y1="{cy1 + 1}" x2="{cx2 + 1}" y2="{cy2}" stroke="#ebe5d5" stroke-width="1" opacity="0.7"/>
+
+  <!-- Inner dark charcoal CRT tube gasket -->
+  <rect x="{gx1}" y="{gy1}" width="{gw}" height="{gh}" rx="{tr + 3}" fill="url(#tubeGasket)" stroke="#11100f" stroke-width="1.2"/>
+
+  <!-- Dark CRT glass cavity (Windows XP screen gets composited here) -->
+  <rect x="{sx}" y="{sy}" width="{sw}" height="{sh}" rx="{tr}" fill="#0a0c10"/>
+
+  <!-- === MONITOR CHIN DETAILS === -->
+
+  <!-- Left: Vintage TCO'99-style compliance badge sticker -->
+  <g>
+    <rect x="{tco_x:.1f}" y="{tco_y:.1f}" width="{tco_w}" height="{tco_h}" rx="2" fill="#e8e5da" stroke="#99917e" stroke-width="0.9"/>
+    <rect x="{tco_x + 2.5:.1f}" y="{tco_y + 2.5:.1f}" width="3.5" height="{tco_h - 5}" fill="#1b75bc"/>
+    <rect x="{tco_x + 6.5:.1f}" y="{tco_y + 2.5:.1f}" width="2.5" height="{tco_h - 5}" fill="#39b54a"/>
+    <text x="{tco_x + 24:.1f}" y="{tco_y + 10.6:.1f}" text-anchor="middle" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="7.2" font-weight="700" fill="#2d3138">TCO'99</text>
+  </g>
+
+  <!-- Center: Embossed Metallic Brand Nameplate -->
+  <g>
+    <rect x="{plate_x:.1f}" y="{plate_y:.1f}" width="{plate_w:.1f}" height="{plate_h:.1f}" rx="3" fill="url(#plateGrad)" stroke="#9a917d" stroke-width="0.9"/>
+    <line x1="{plate_x + 3:.1f}" y1="{plate_y + plate_h + 0.8:.1f}" x2="{plate_x + plate_w - 3:.1f}" y2="{plate_y + plate_h + 0.8:.1f}" stroke="#f4efe2" stroke-width="0.9" opacity="0.8"/>
+    <text x="{brand_cx:.1f}" y="{plate_y + plate_h * 0.50:.1f}" text-anchor="middle" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="{brand_font}" font-weight="700" letter-spacing="2.2" fill="#f5f1e4" opacity="0.65">P-IV BOTTI</text>
+    <text x="{brand_cx:.1f}" y="{plate_y + plate_h * 0.47:.1f}" text-anchor="middle" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="{brand_font}" font-weight="700" letter-spacing="2.2" fill="#3a3730">P-IV BOTTI</text>
+    <text x="{brand_cx:.1f}" y="{plate_y + plate_h * 0.83:.1f}" text-anchor="middle" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="{model_font}" font-weight="700" letter-spacing="1.4" fill="#635d50">TRINITRON XP-17</text>
+  </g>
+
+  <!-- Right: Tactile OSD control buttons -->
+  <g>
+    {osd_svg}
+  </g>
+
+  <!-- Right: Recessed circular Power Button -->
+  <g>
+    <circle cx="{pwr_cx:.1f}" cy="{pwr_cy:.1f}" r="{pwr_r + 1.8:.1f}" fill="#847b68"/>
+    <circle cx="{pwr_cx:.1f}" cy="{pwr_cy:.1f}" r="{pwr_r:.1f}" fill="url(#pwrBtnGrad)" stroke="#efe9db" stroke-width="0.8"/>
+    <!-- Tiny power glyph -->
+    <path d="M {pwr_cx - 2.6:.1f} {pwr_cy - 1.8:.1f} A 3.4 3.4 0 1 0 {pwr_cx + 2.6:.1f} {pwr_cy - 1.8:.1f}" fill="none" stroke="#4f4a3f" stroke-width="1.2" stroke-linecap="round"/>
+    <line x1="{pwr_cx:.1f}" y1="{pwr_cy - 3.9:.1f}" x2="{pwr_cx:.1f}" y2="{pwr_cy - 0.6:.1f}" stroke="#4f4a3f" stroke-width="1.2" stroke-linecap="round"/>
+  </g>
+
+  <!-- Far Right: Glowing Green Power LED -->
+  <g>
+    <circle cx="{led_cx:.1f}" cy="{led_cy:.1f}" r="{led_r * 3.4:.1f}" fill="url(#ledHalo)"/>
+    <circle cx="{led_cx:.1f}" cy="{led_cy:.1f}" r="{led_r + 1.1:.1f}" fill="#595346"/>
+    <circle cx="{led_cx:.1f}" cy="{led_cy:.1f}" r="{led_r:.1f}" fill="url(#ledCore)"/>
+    <circle cx="{led_cx - led_r * 0.30:.1f}" cy="{led_cy - led_r * 0.30:.1f}" r="{max(0.9, led_r * 0.28):.1f}" fill="#ffffff" opacity="0.85"/>
+  </g>
+</svg>
+'''
+
+
+def build_crt_glass_overlay_svg(geo: CRTGeometry) -> str:
+    """Build a translucent curved-glass inner shadow + subtle specular glare overlay SVG."""
+    sw, sh, tr = geo.screen_w, geo.screen_h, geo.tube_r
+    return f'''<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="{sw}" height="{sh}" viewBox="0 0 {sw} {sh}">
+  <defs>
+    <!-- Top & bottom recessed bezel overhang shadows -->
+    <linearGradient id="innerShadowTop" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.46"/>
+      <stop offset="28%" stop-color="#000000" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.0"/>
+    </linearGradient>
+    <linearGradient id="innerShadowBottom" x1="0%" y1="100%" x2="0%" y2="0%">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.34"/>
+      <stop offset="35%" stop-color="#000000" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.0"/>
+    </linearGradient>
+    <linearGradient id="innerShadowLeft" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.34"/>
+      <stop offset="35%" stop-color="#000000" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.0"/>
+    </linearGradient>
+    <linearGradient id="innerShadowRight" x1="100%" y1="0%" x2="0%" y2="0%">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.30"/>
+      <stop offset="35%" stop-color="#000000" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.0"/>
+    </linearGradient>
+
+    <!-- Subtle curved glass top-left reflection sheen -->
+    <linearGradient id="glassGlare" x1="0%" y1="0%" x2="65%" y2="85%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.08"/>
+      <stop offset="38%" stop-color="#ffffff" stop-opacity="0.03"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.0"/>
+    </linearGradient>
+
+    <clipPath id="tubeClip">
+      <rect x="0" y="0" width="{sw}" height="{sh}" rx="{tr}" ry="{tr}"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#tubeClip)">
+    <!-- Subtle diagonal curved glass reflection -->
+    <path d="M 0 0 L {sw * 0.72:.1f} 0 Q {sw * 0.34:.1f} {sh * 0.22:.1f} 0 {sh * 0.42:.1f} Z" fill="url(#glassGlare)"/>
+
+    <!-- Inner tube edge overhang shadows -->
+    <rect x="0" y="0" width="{sw}" height="18" fill="url(#innerShadowTop)"/>
+    <rect x="0" y="{sh - 14}" width="{sw}" height="14" fill="url(#innerShadowBottom)"/>
+    <rect x="0" y="0" width="14" height="{sh}" fill="url(#innerShadowLeft)"/>
+    <rect x="{sw - 14}" y="0" width="14" height="{sh}" fill="url(#innerShadowRight)"/>
+
+    <!-- Crisp dark tube seal rim -->
+    <rect x="0.5" y="0.5" width="{sw - 1}" height="{sh - 1}" rx="{tr}" ry="{tr}" fill="none" stroke="#08090c" stroke-width="1.5" opacity="0.72"/>
+  </g>
+</svg>
+'''
+
+
+@functools.lru_cache(maxsize=1)
+def _find_rsvg_convert() -> str | None:
+    return shutil.which("rsvg-convert")
+
+
+@functools.lru_cache(maxsize=32)
+def _rasterize_svg_cached(svg_xml: str, width: int, height: int) -> bytes | None:
+    rsvg = _find_rsvg_convert()
+    if not rsvg:
+        return None
+    try:
+        proc = subprocess.run(
+            [rsvg, "-w", str(width), "-h", str(height), "-f", "png"],
+            input=svg_xml.encode("utf-8"),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=10,
+            check=True,
+        )
+        return proc.stdout
+    except Exception as exc:
+        LOGGER.warning("rsvg-convert failed, falling back to PIL CRT bezel: %s", exc)
+        return None
+
+
+def _rasterize_svg(svg_xml: str, width: int, height: int) -> Image.Image | None:
+    png_bytes = _rasterize_svg_cached(svg_xml, width, height)
+    if not png_bytes:
+        return None
+    try:
+        with Image.open(BytesIO(png_bytes)) as img:
+            return img.convert("RGBA")
+    except Exception:
+        return None
+
+
+def _render_crt_bezel_pil_fallback(geo: CRTGeometry) -> Image.Image:
+    """Pure-PIL fallback CRT bezel if rsvg-convert is unavailable."""
+    img = Image.new("RGBA", (geo.total_w, geo.total_h), (20, 19, 17, 255))
+    draw = ImageDraw.Draw(img)
+
+    bx, by, bw, bh = geo.body_x, geo.body_y, geo.body_w, geo.body_h
+    sx, sy, sw, sh = geo.screen_x, geo.screen_y, geo.screen_w, geo.screen_h
+
+    # Pedestal hint
+    foot_w = int(bw * 0.52)
+    foot_x = bx + (bw - foot_w) // 2
+    draw.rectangle(
+        [(foot_x, by + bh - 1), (foot_x + foot_w, geo.total_h - geo.desk_bot)],
+        fill=(182, 173, 152, 255),
+        outline=(110, 102, 86, 255),
+        width=1,
+    )
+
+    # Outer beige chassis
+    draw.rectangle(
+        [(bx, by), (bx + bw - 1, by + bh - 1)],
+        fill=(210, 202, 181, 255),
+        outline=(112, 104, 88, 255),
+        width=2,
+    )
+    # Top-left plastic highlight
+    draw.line([(bx + 2, by + 2), (bx + bw - 3, by + 2)], fill=(242, 237, 224, 255), width=2)
+    draw.line([(bx + 2, by + 2), (bx + 2, by + bh - 3)], fill=(235, 229, 215, 255), width=1)
+
+    # Recessed bevel + dark gasket
+    chamfer = 10
+    draw.rectangle(
+        [(sx - chamfer, sy - chamfer), (sx + sw + chamfer, sy + sh + chamfer)],
+        fill=(152, 144, 125, 255),
+        outline=(122, 115, 98, 255),
+        width=1,
+    )
+    draw.rectangle(
+        [(sx - 4, sy - 4), (sx + sw + 4, sy + sh + 4)],
+        fill=(32, 30, 28, 255),
+    )
+    draw.rectangle([(sx, sy), (sx + sw, sy + sh)], fill=(12, 14, 18, 255))
+
+    # Green power LED on chin right
+    led_cx = sx + sw - 10
+    led_cy = by + bh - geo.bezel_bottom // 2
+    draw.ellipse([(led_cx - 4, led_cy - 4), (led_cx + 4, led_cy + 4)], fill=(58, 232, 42, 255))
+    return img
+
+
+@functools.lru_cache(maxsize=32)
+def _rounded_rect_alpha_mask(width: int, height: int, radius: int) -> Image.Image:
+    """Create a smooth 2x supersampled anti-aliased rounded rectangle alpha mask."""
+    r = max(0, min(radius, width // 2, height // 2))
+    if r == 0:
+        return Image.new("L", (width, height), 255)
+    scale = 2
+    sw, sh, sr = width * scale, height * scale, r * scale
+    mask = Image.new("L", (sw, sh), 0)
+    d = ImageDraw.Draw(mask)
+    # Build rounded rect using rectangles + corner pieslices (no rounded_rectangle call)
+    d.rectangle([(sr, 0), (sw - sr - 1, sh - 1)], fill=255)
+    d.rectangle([(0, sr), (sw - 1, sh - sr - 1)], fill=255)
+    d.pieslice([(0, 0), (sr * 2, sr * 2)], 180, 270, fill=255)
+    d.pieslice([(sw - sr * 2 - 1, 0), (sw - 1, sr * 2)], 270, 360, fill=255)
+    d.pieslice([(0, sh - sr * 2 - 1), (sr * 2, sh - 1)], 90, 180, fill=255)
+    d.pieslice([(sw - sr * 2 - 1, sh - sr * 2 - 1), (sw - 1, sh - 1)], 0, 90, fill=255)
+    return mask.resize((width, height), Image.LANCZOS)
+
+
+def apply_crt_screen_effects(screen_img: Image.Image) -> Image.Image:
+    """Apply subtle, readable CRT phosphor scanlines and corner vignette via NumPy."""
+    rgb = screen_img.convert("RGB")
+    arr = np.asarray(rgb, dtype=np.float32)
+    h, w, _ = arr.shape
+
+    # 1. Gentle CRT horizontal scanlines (every 2px, subtle ~4.5% dip so small text stays crisp)
+    scan = np.ones((h, 1, 1), dtype=np.float32)
+    scan[1::2, 0, 0] = 0.952
+    arr *= scan
+
+    # 2. Subtle CRT tube corner vignette (darkens gently near edges & corners like curved glass)
+    yy = np.linspace(-1.0, 1.0, h, dtype=np.float32)[:, None]
+    xx = np.linspace(-1.0, 1.0, w, dtype=np.float32)[None, :]
+    # Super-ellipse distance so center stays completely untouched & bright
+    r4 = (xx * xx) ** 2 + (yy * yy) ** 2
+    vignette = 1.0 - 0.11 * np.clip(r4 - 0.35, 0.0, 1.65)
+    arr *= vignette[:, :, None]
+
+    # 3. Very subtle phosphor warmth / contrast pop
+    arr[:, :, 0] *= 1.006
+    arr[:, :, 2] *= 1.004
+
+    np.clip(arr, 0.0, 255.0, out=arr)
+    return Image.fromarray(arr.astype(np.uint8), mode="RGB")
+
+
+def composite_into_crt(screen_img: Image.Image, geo: CRTGeometry) -> Image.Image:
+    """Composite a rendered Windows XP screen inside the SVG-rendered beige CRT monitor."""
+    # Ensure screen matches exact aperture size
+    if screen_img.size != (geo.screen_w, geo.screen_h):
+        screen_img = screen_img.resize((geo.screen_w, geo.screen_h), Image.LANCZOS)
+
+    # Apply subtle CRT scanlines & vignette
+    crt_screen = apply_crt_screen_effects(screen_img).convert("RGBA")
+
+    # Render CRT monitor outer shell from parametric SVG (or pure-PIL fallback)
+    bezel_svg = build_crt_monitor_svg(geo)
+    bezel_img = _rasterize_svg(bezel_svg, geo.total_w, geo.total_h)
+    if bezel_img is None:
+        bezel_img = _render_crt_bezel_pil_fallback(geo)
+    else:
+        bezel_img = bezel_img.copy()
+
+    # Clip CRT screen to subtle curved tube corners
+    tube_mask = _rounded_rect_alpha_mask(geo.screen_w, geo.screen_h, geo.tube_r)
+    bezel_img.paste(crt_screen, (geo.screen_x, geo.screen_y), mask=tube_mask)
+
+    # Composite translucent curved-glass inner shadow & specular glare overlay
+    glass_svg = build_crt_glass_overlay_svg(geo)
+    glass_img = _rasterize_svg(glass_svg, geo.screen_w, geo.screen_h)
+    if glass_img is not None:
+        bezel_img.alpha_composite(glass_img, (geo.screen_x, geo.screen_y))
+
+    return bezel_img.convert("RGB")

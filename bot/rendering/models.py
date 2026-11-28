@@ -21,15 +21,16 @@ class BadgeStyle:
     border_color: str
 
 
+# High-contrast Windows XP Luna light-surface status badge styles
 BADGE_STYLES: dict[str, BadgeStyle] = {
-    BadgeColor.GREEN.value: BadgeStyle(bg_color="#0f3d24", fg_color="#6ee7b7", border_color="#22c55e"),
-    BadgeColor.RED.value: BadgeStyle(bg_color="#4c1319", fg_color="#fda4af", border_color="#ef4444"),
-    BadgeColor.YELLOW.value: BadgeStyle(bg_color="#452b0b", fg_color="#fde047", border_color="#eab308"),
-    BadgeColor.BLUE.value: BadgeStyle(bg_color="#132c57", fg_color="#7dd3fc", border_color="#38bdf8"),
-    BadgeColor.PURPLE.value: BadgeStyle(bg_color="#38165a", fg_color="#d8b4fe", border_color="#a855f7"),
-    BadgeColor.GRAY.value: BadgeStyle(bg_color="#1f2430", fg_color="#cbd5e1", border_color="#475569"),
-    "cyan": BadgeStyle(bg_color="#0d3545", fg_color="#67e8f9", border_color="#06b6d4"),
-    "orange": BadgeStyle(bg_color="#4a200d", fg_color="#fdba74", border_color="#f97316"),
+    BadgeColor.GREEN.value: BadgeStyle(bg_color="#dcfce7", fg_color="#14532d", border_color="#22a845"),
+    BadgeColor.RED.value: BadgeStyle(bg_color="#fee2e2", fg_color="#991b1b", border_color="#dc2626"),
+    BadgeColor.YELLOW.value: BadgeStyle(bg_color="#fef9c3", fg_color="#854d0e", border_color="#ca8a04"),
+    BadgeColor.BLUE.value: BadgeStyle(bg_color="#dbeafe", fg_color="#003c9e", border_color="#2563eb"),
+    BadgeColor.PURPLE.value: BadgeStyle(bg_color="#f3e8ff", fg_color="#6b21a8", border_color="#9333ea"),
+    BadgeColor.GRAY.value: BadgeStyle(bg_color="#e5e2d5", fg_color="#3a3832", border_color="#8f8b7d"),
+    "cyan": BadgeStyle(bg_color="#cffafe", fg_color="#155e75", border_color="#0891b2"),
+    "orange": BadgeStyle(bg_color="#ffedd5", fg_color="#9a3412", border_color="#ea580c"),
 }
 
 
@@ -53,40 +54,54 @@ class Badge:
 
 @dataclass(frozen=True)
 class Theme:
-    canvas_bg: str = "#0e1015"
-    card_bg: str = "#151821"
-    panel_bg: str = "#1c202c"
-    panel_recessed: str = "#10131a"
-    border_color: str = "#2a3040"
-    border_bright: str = "#3b4358"
-    accent_color: str = "#38bdf8"
-    text_primary: str = "#f4f6fb"
-    text_secondary: str = "#a5adc0"
-    text_muted: str = "#6b7388"
-    code_bg: str = "#0f1218"
+    canvas_bg: str = "#181614"
+    card_bg: str = "#ece9d8"
+    panel_bg: str = "#f7f5ee"
+    panel_recessed: str = "#ffffff"
+    border_color: str = "#7f9db9"
+    border_bright: str = "#5b7c9e"
+    accent_color: str = "#0054e3"
+    text_primary: str = "#111111"
+    text_secondary: str = "#44423b"
+    text_muted: str = "#6b685e"
+    code_bg: str = "#000000"
+    code_fg: str = "#e2e2e2"
     font_family: str = "auto"
     card_width: int = 800
-    padding: int = 22
-    element_spacing: int = 14
+    padding: int = 14
+    element_spacing: int = 11
+    xp_style: str = "luna_blue"  # "luna_blue", "olive", "silver"
+    crt_enabled: bool = True
 
 
-DARK_THEME = Theme()
+XP_THEME = Theme()
+# Backward-compatibility alias for existing imports
+DARK_THEME = XP_THEME
 
 
 def theme_from_config(rendering_config: Any) -> Theme:
-    """Builds a Theme from a RenderingConfig-like object."""
+    """Builds a Windows XP CRT Theme from a RenderingConfig-like object."""
     if rendering_config is None:
-        return DARK_THEME
-    card_width = getattr(rendering_config, "card_width", DARK_THEME.card_width)
-    font_family = getattr(rendering_config, "font_family", DARK_THEME.font_family)
+        return XP_THEME
+    card_width = getattr(rendering_config, "card_width", XP_THEME.card_width)
+    font_family = getattr(rendering_config, "font_family", XP_THEME.font_family)
+    raw_theme = str(getattr(rendering_config, "theme", "xp") or "xp").strip().lower()
     try:
         card_width = int(card_width)
     except (TypeError, ValueError):
-        card_width = DARK_THEME.card_width
+        card_width = XP_THEME.card_width
     card_width = max(300, min(4000, card_width))
+
+    xp_style = "luna_blue"
+    if raw_theme in ("olive", "luna_olive", "green"):
+        xp_style = "olive"
+    elif raw_theme in ("silver", "luna_silver", "metallic"):
+        xp_style = "silver"
+
     return Theme(
         card_width=card_width,
         font_family=str(font_family or "auto"),
+        xp_style=xp_style,
     )
 
 

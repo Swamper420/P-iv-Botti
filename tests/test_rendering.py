@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+import xml.etree.ElementTree as ET
 from unittest.mock import patch
 from io import BytesIO
 from PIL import Image
@@ -8,6 +9,7 @@ from PIL import Image
 from bot.config import RenderingConfig
 from bot.rendering import (
     DARK_THEME,
+    XP_THEME,
     Badge,
     BadgeColor,
     BarItem,
@@ -28,11 +30,16 @@ from bot.rendering import (
     Theme,
     TimelineElement,
     TimelineItem,
+    build_crt_glass_overlay_svg,
+    build_crt_monitor_svg,
+    compute_crt_geometry,
     render_card,
     render_table_card,
     render_text_card,
     theme_from_config,
 )
+from bot.rendering.crt_monitor import DEFAULT_SVG_ASSET_PATH
+from bot.rendering.engine import _ensure_readable_on_light
 from bot.rendering.icons import draw_icon, sanitize_for_pil, weather_icon_name
 
 
@@ -343,12 +350,63 @@ class RenderingTests(unittest.TestCase):
         self.assertGreater(img.height, 600)
 
     def test_theme_from_config(self) -> None:
-        cfg = RenderingConfig(theme="dark", card_width=960, font_family="mono")
+        cfg = RenderingConfig(theme="xp", card_width=960, font_family="mono")
         theme = theme_from_config(cfg)
         self.assertEqual(theme.card_width, 960)
         self.assertEqual(theme.font_family, "mono")
+        self.assertEqual(theme.xp_style, "luna_blue")
+        self.assertEqual(theme_from_config(RenderingConfig(theme="olive")).xp_style, "olive")
+        self.assertEqual(theme_from_config(RenderingConfig(theme="silver")).xp_style, "silver")
         clamped = theme_from_config(RenderingConfig(card_width=100))
         self.assertEqual(clamped.card_width, 300)
+
+    def test_crt_monitor_svg_and_pil_fallback(self) -> None:
+        """Verify parametric CRT SVG and glass overlay produce valid SVG XML and fallback cleanly."""
+        geo = compute_crt_geometry(800, 480)
+        self.assertEqual(geo.total_w, 800)
+        self.assertGreater(geo.total_h, 480)
+        self.assertLess(geo.screen_w, geo.total_w)
+
+        bezel_svg = build_crt_monitor_svg(geo)
+        glass_svg = build_crt_glass_overlay_svg(geo)
+        root_bezel = ET.fromstring(bezel_svg)
+        root_glass = ET.fromstring(glass_svg)
+        self.assertTrue(root_bezel.tag.endswith("svg"))
+        self.assertTrue(root_glass.tag.endswith("svg"))
+        self.assertIn("P-IV BOTTI", bezel_svg)
+        self.assertTrue(DEFAULT_SVG_ASSET_PATH.is_file())
+        self.assertTrue(ET.fromstring(DEFAULT_SVG_ASSET_PATH.read_text(encoding="utf-8")).tag.endswith("svg"))
+
+        # Verify pure-PIL fallback when rsvg-convert is unavailable
+        card = Card(title="Fallback Testi", subtitle="Ilman rsvg-convert").add_text("Sisältöä")
+        with patch("bot.rendering.crt_monitor._rasterize_svg", return_value=None):
+            raw = render_card(card)
+        img = self._assert_valid_png(raw)
+        self.assertEqual(img.width, 800)
+
+    def test_xp_visual_styles_and_no_crt_mode(self) -> None:
+        """Verify Luna Blue, Olive, Silver themes and crt_enabled=False render cleanly."""
+        card = (
+            Card(title="XP Tyylit", subtitle="Luna testi", footer="P-iv-Botti")
+            .set_badge("OK", BadgeColor.GREEN)
+            .add_progress_bar("Lataus", 75, 100)
+            .add_callout("Kaikki toimii", title="Tieto", tone="info")
+        )
+        for style in ("luna_blue", "olive", "silver"):
+            img = self._assert_valid_png(render_card(card, theme=Theme(xp_style=style)))
+            self.assertEqual(img.width, 800)
+
+        no_crt = self._assert_valid_png(render_card(card, theme=Theme(crt_enabled=False)))
+        self.assertEqual(no_crt.width, 800)
+        self.assertIs(DARK_THEME, XP_THEME)
+
+    def test_light_surface_contrast_adaptation(self) -> None:
+        """Near-white text colors from dark-mode callers must adapt to dark legible ink on XP."""
+        adapted = _ensure_readable_on_light("#f4f4f5", "#ece9d8")
+        self.assertEqual(adapted, "#111111")
+        # Bright yellow text must darken for contrast while remaining non-white
+        adapted_yellow = _ensure_readable_on_light("#facc15", "#ece9d8")
+        self.assertNotEqual(adapted_yellow, "#facc15")
 
     def test_sanitize_for_pil_and_icons(self) -> None:
         self.assertEqual(sanitize_for_pil("⚠️ Sää 🌡️ Lämpö -4.2°C • Tampere"), "Sää Lämpö -4.2°C • Tampere")

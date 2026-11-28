@@ -1,0 +1,214 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" viewBox="0 0 800 600">
+  <defs>
+    <!-- Dark desk studio backdrop -->
+    <radialGradient id="deskBg" cx="50%" cy="42%" r="72%">
+      <stop offset="0%" stop-color="#262421"/>
+      <stop offset="65%" stop-color="#181614"/>
+      <stop offset="100%" stop-color="#0f0e0d"/>
+    </radialGradient>
+
+    <!-- Warm 2001 vintage beige ABS CRT plastic housing -->
+    <linearGradient id="beigeBody" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ebe5d3"/>
+      <stop offset="18%" stop-color="#ddd6c2"/>
+      <stop offset="55%" stop-color="#cfc7b0"/>
+      <stop offset="88%" stop-color="#bfb69e"/>
+      <stop offset="100%" stop-color="#ada48b"/>
+    </linearGradient>
+
+    <!-- Top ambient sheen on front bezel -->
+    <linearGradient id="bezelSheen" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.34"/>
+      <stop offset="10%" stop-color="#ffffff" stop-opacity="0.06"/>
+      <stop offset="88%" stop-color="#000000" stop-opacity="0.0"/>
+      <stop offset="100%" stop-color="#3a3428" stop-opacity="0.22"/>
+    </linearGradient>
+
+    <!-- Stand neck and swivel base gradients -->
+    <linearGradient id="standNeck" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#655e50"/>
+      <stop offset="45%" stop-color="#8c8370"/>
+      <stop offset="100%" stop-color="#5d574a"/>
+    </linearGradient>
+    <linearGradient id="standFoot" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#d5cdb9"/>
+      <stop offset="50%" stop-color="#bbb29a"/>
+      <stop offset="100%" stop-color="#8a816e"/>
+    </linearGradient>
+
+    <!-- Chamfered inner bezel slopes (3D overhead studio lighting) -->
+    <linearGradient id="slopeTop" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#9e9580"/>
+      <stop offset="100%" stop-color="#706958"/>
+    </linearGradient>
+    <linearGradient id="slopeLeft" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#b8af99"/>
+      <stop offset="100%" stop-color="#8b836f"/>
+    </linearGradient>
+    <linearGradient id="slopeBottom" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#c4bba5"/>
+      <stop offset="45%" stop-color="#e5dfd0"/>
+      <stop offset="100%" stop-color="#ece6d6"/>
+    </linearGradient>
+    <linearGradient id="slopeRight" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#bdb49f"/>
+      <stop offset="100%" stop-color="#ddd6c3"/>
+    </linearGradient>
+
+    <!-- Dark tube rubber surround -->
+    <linearGradient id="tubeGasket" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#191817"/>
+      <stop offset="50%" stop-color="#262422"/>
+      <stop offset="100%" stop-color="#35322e"/>
+    </linearGradient>
+
+    <!-- Metallic recessed brand nameplate -->
+    <linearGradient id="plateGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#b9b19c"/>
+      <stop offset="18%" stop-color="#d8d1be"/>
+      <stop offset="82%" stop-color="#ccc4af"/>
+      <stop offset="100%" stop-color="#ece6d6"/>
+    </linearGradient>
+
+    <!-- OSD button face -->
+    <linearGradient id="osdBtnGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#e8e2d1"/>
+      <stop offset="65%" stop-color="#cbc3ae"/>
+      <stop offset="100%" stop-color="#b3aa93"/>
+    </linearGradient>
+
+    <!-- Power button face -->
+    <radialGradient id="pwrBtnGrad" cx="35%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#efeade"/>
+      <stop offset="60%" stop-color="#cbc2ac"/>
+      <stop offset="100%" stop-color="#9e9580"/>
+    </radialGradient>
+
+    <!-- Phosphor green Power LED + glow -->
+    <radialGradient id="ledCore" cx="35%" cy="35%" r="65%">
+      <stop offset="0%" stop-color="#caffb8"/>
+      <stop offset="35%" stop-color="#45f52f"/>
+      <stop offset="78%" stop-color="#12a30a"/>
+      <stop offset="100%" stop-color="#074d04"/>
+    </radialGradient>
+    <radialGradient id="ledHalo" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#48ff38" stop-opacity="0.62"/>
+      <stop offset="45%" stop-color="#2de01e" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#1fbf11" stop-opacity="0.0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Studio desk backdrop -->
+  <rect x="0" y="0" width="800" height="600" fill="url(#deskBg)"/>
+
+  <!-- Soft cast shadow under monitor stand -->
+  <ellipse cx="400.0" cy="597.0" rx="245.8" ry="6.0" fill="#000000" opacity="0.65"/>
+
+  <!-- Monitor swivel stand neck & base -->
+  <path d="M 259 578 L 541 578 L 533 587 L 267 587 Z" fill="url(#standNeck)"/>
+  <rect x="180" y="585" width="439" height="10" rx="4" fill="url(#standFoot)" stroke="#6e6656" stroke-width="1"/>
+  <line x1="186" y1="586.5" x2="613" y2="586.5" stroke="#ebe5d5" stroke-width="1" opacity="0.6"/>
+
+  <!-- Drop shadow behind CRT chassis -->
+  <rect x="10" y="10" width="784" height="574" rx="16" fill="#000000" opacity="0.48"/>
+
+  <!-- Main Beige CRT Monitor Chassis -->
+  <rect x="8" y="6" width="784" height="574" rx="16" fill="url(#beigeBody)" stroke="#6b6354" stroke-width="1.5"/>
+  <rect x="9" y="7" width="782" height="572" rx="15" fill="url(#bezelSheen)"/>
+
+  <!-- Top-left crisp molded plastic edge highlight -->
+  <path d="M 24 7.5 L 776 7.5" stroke="#f7f3e8" stroke-width="1.4" opacity="0.8"/>
+  <path d="M 9.5 22 L 9.5 564" stroke="#f0eadb" stroke-width="1.2" opacity="0.55"/>
+
+  <!-- Subtle outer molded fascia contour seam -->
+  <rect x="14" y="12" width="772" height="562" rx="12" fill="none" stroke="#9e9682" stroke-width="1" opacity="0.52"/>
+  <rect x="15" y="13" width="770" height="560" rx="11" fill="none" stroke="#f2ede0" stroke-width="0.9" opacity="0.55"/>
+
+  <!-- Subtle top ventilation grooves -->
+  <line x1="38" y1="13" x2="147" y2="13" stroke="#9e9581" stroke-width="1.2" stroke-linecap="round" opacity="0.65"/>
+    <line x1="38" y1="14.1" x2="147" y2="14.1" stroke="#f0ebdc" stroke-width="0.9" stroke-linecap="round" opacity="0.65"/>
+    <line x1="38" y1="16" x2="147" y2="16" stroke="#9e9581" stroke-width="1.2" stroke-linecap="round" opacity="0.65"/>
+    <line x1="38" y1="17.1" x2="147" y2="17.1" stroke="#f0ebdc" stroke-width="0.9" stroke-linecap="round" opacity="0.65"/>
+    <line x1="38" y1="19" x2="147" y2="19" stroke="#9e9581" stroke-width="1.2" stroke-linecap="round" opacity="0.65"/>
+    <line x1="38" y1="20.1" x2="147" y2="20.1" stroke="#f0ebdc" stroke-width="0.9" stroke-linecap="round" opacity="0.65"/>
+    <line x1="653" y1="13" x2="762" y2="13" stroke="#9e9581" stroke-width="1.2" stroke-linecap="round" opacity="0.65"/>
+    <line x1="653" y1="14.1" x2="762" y2="14.1" stroke="#f0ebdc" stroke-width="0.9" stroke-linecap="round" opacity="0.65"/>
+    <line x1="653" y1="16" x2="762" y2="16" stroke="#9e9581" stroke-width="1.2" stroke-linecap="round" opacity="0.65"/>
+    <line x1="653" y1="17.1" x2="762" y2="17.1" stroke="#f0ebdc" stroke-width="0.9" stroke-linecap="round" opacity="0.65"/>
+    <line x1="653" y1="19" x2="762" y2="19" stroke="#9e9581" stroke-width="1.2" stroke-linecap="round" opacity="0.65"/>
+    <line x1="653" y1="20.1" x2="762" y2="20.1" stroke="#f0ebdc" stroke-width="0.9" stroke-linecap="round" opacity="0.65"/>
+
+  <!-- Deep 4-sided 3D chamfered recessed bezel sloping toward CRT glass -->
+  <!-- Top slope -->
+  <polygon points="22,16 778,16 764,30 36,30" fill="url(#slopeTop)"/>
+  <!-- Left slope -->
+  <polygon points="22,16 36,30 36,530 22,544" fill="url(#slopeLeft)"/>
+  <!-- Bottom slope -->
+  <polygon points="22,544 36,530 764,530 778,544" fill="url(#slopeBottom)"/>
+  <!-- Right slope -->
+  <polygon points="778,16 778,544 764,530 764,30" fill="url(#slopeRight)"/>
+
+  <!-- Crisp chamfer crease lines -->
+  <rect x="22" y="16" width="756" height="528" rx="4" fill="none" stroke="#857c69" stroke-width="1" opacity="0.75"/>
+  <line x1="23" y1="545" x2="778" y2="545" stroke="#f4efe2" stroke-width="1.1" opacity="0.8"/>
+  <line x1="779" y1="17" x2="779" y2="544" stroke="#ebe5d5" stroke-width="1" opacity="0.7"/>
+
+  <!-- Inner dark charcoal CRT tube gasket -->
+  <rect x="36" y="30" width="728" height="500" rx="13" fill="url(#tubeGasket)" stroke="#11100f" stroke-width="1.2"/>
+
+  <!-- Dark CRT glass cavity (Windows XP screen gets composited here) -->
+  <rect x="42" y="36" width="716" height="488" rx="10" fill="#0a0c10"/>
+
+  <!-- === MONITOR CHIN DETAILS === -->
+
+  <!-- Left: Vintage TCO'99-style compliance badge sticker -->
+  <g>
+    <rect x="44.0" y="552.9" width="38" height="15" rx="2" fill="#e8e5da" stroke="#99917e" stroke-width="0.9"/>
+    <rect x="46.5" y="555.4" width="3.5" height="10" fill="#1b75bc"/>
+    <rect x="50.5" y="555.4" width="2.5" height="10" fill="#39b54a"/>
+    <text x="68.0" y="563.5" text-anchor="middle" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="7.2" font-weight="700" fill="#2d3138">TCO'99</text>
+  </g>
+
+  <!-- Center: Embossed Metallic Brand Nameplate -->
+  <g>
+    <rect x="335.0" y="549.4" width="130.0" height="22.0" rx="3" fill="url(#plateGrad)" stroke="#9a917d" stroke-width="0.9"/>
+    <line x1="338.0" y1="572.2" x2="462.0" y2="572.2" stroke="#f4efe2" stroke-width="0.9" opacity="0.8"/>
+    <text x="400.0" y="560.4" text-anchor="middle" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="10" font-weight="700" letter-spacing="2.2" fill="#f5f1e4" opacity="0.65">P-IV BOTTI</text>
+    <text x="400.0" y="559.7" text-anchor="middle" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="10" font-weight="700" letter-spacing="2.2" fill="#3a3730">P-IV BOTTI</text>
+    <text x="400.0" y="567.7" text-anchor="middle" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="7" font-weight="700" letter-spacing="1.4" fill="#635d50">TRINITRON XP-17</text>
+  </g>
+
+  <!-- Right: Tactile OSD control buttons -->
+  <g>
+    <rect x="632.8" y="552.9" width="16.0" height="9.0" rx="2.5" fill="#8b826f"/>
+    <rect x="633.8" y="553.9" width="14.0" height="7.0" rx="2" fill="url(#osdBtnGrad)" stroke="#f1ecde" stroke-width="0.6"/>
+    <text x="640.8" y="568.1" text-anchor="middle" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="6.0" font-weight="700" fill="#5e5749" letter-spacing="0.3">MENU</text>
+    <rect x="652.8" y="552.9" width="16.0" height="9.0" rx="2.5" fill="#8b826f"/>
+    <rect x="653.8" y="553.9" width="14.0" height="7.0" rx="2" fill="url(#osdBtnGrad)" stroke="#f1ecde" stroke-width="0.6"/>
+    <text x="660.8" y="568.1" text-anchor="middle" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="6.0" font-weight="700" fill="#5e5749" letter-spacing="0.3">-</text>
+    <rect x="672.8" y="552.9" width="16.0" height="9.0" rx="2.5" fill="#8b826f"/>
+    <rect x="673.8" y="553.9" width="14.0" height="7.0" rx="2" fill="url(#osdBtnGrad)" stroke="#f1ecde" stroke-width="0.6"/>
+    <text x="680.8" y="568.1" text-anchor="middle" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="6.0" font-weight="700" fill="#5e5749" letter-spacing="0.3">+</text>
+    <rect x="692.8" y="552.9" width="16.0" height="9.0" rx="2.5" fill="#8b826f"/>
+    <rect x="693.8" y="553.9" width="14.0" height="7.0" rx="2" fill="url(#osdBtnGrad)" stroke="#f1ecde" stroke-width="0.6"/>
+    <text x="700.8" y="568.1" text-anchor="middle" font-family="Liberation Sans, DejaVu Sans, sans-serif" font-size="6.0" font-weight="700" fill="#5e5749" letter-spacing="0.3">AUTO</text>
+  </g>
+
+  <!-- Right: Recessed circular Power Button -->
+  <g>
+    <circle cx="730.6" cy="560.4" r="8.7" fill="#847b68"/>
+    <circle cx="730.6" cy="560.4" r="6.9" fill="url(#pwrBtnGrad)" stroke="#efe9db" stroke-width="0.8"/>
+    <!-- Tiny power glyph -->
+    <path d="M 728.0 558.6 A 3.4 3.4 0 1 0 733.2 558.6" fill="none" stroke="#4f4a3f" stroke-width="1.2" stroke-linecap="round"/>
+    <line x1="730.6" y1="556.5" x2="730.6" y2="559.8" stroke="#4f4a3f" stroke-width="1.2" stroke-linecap="round"/>
+  </g>
+
+  <!-- Far Right: Glowing Green Power LED -->
+  <g>
+    <circle cx="752.0" cy="560.4" r="11.7" fill="url(#ledHalo)"/>
+    <circle cx="752.0" cy="560.4" r="4.6" fill="#595346"/>
+    <circle cx="752.0" cy="560.4" r="3.5" fill="url(#ledCore)"/>
+    <circle cx="751.0" cy="559.4" r="1.0" fill="#ffffff" opacity="0.85"/>
+  </g>
+</svg>

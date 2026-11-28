@@ -44,9 +44,12 @@ When extending this project:
 - Shared vision client in `bot/vision.py`:
   - `prepare_image_data_url(...)` (downscale + JPEG + base64 data URL) and `describe_image_with_eyes(...)` (OpenAI-compatible `/v1/chat/completions` client for Eyes, returns "" on failure)
 - Picture rendering system in `bot/rendering/`:
-  - `engine.py`: PIL-based dark HUD card renderer (`render_card`, `render_text_card`, `render_table_card`) with exact ink-bbox typography, dynamic height sizing, and system font resolution
-  - `icons.py`: Crisp sharp-edged geometric vector icons (`draw_icon`, `weather_icon_name`) and PIL emoji/tofu sanitizer (`sanitize_for_pil`)
-  - `models.py`: `Card`, `Badge`, `BadgeColor`, `Theme`, `DARK_THEME`, `theme_from_config(...)`, and element models (`TextElement`, `KeyValuesElement`, `TableElement` with `Badge` cells & `mono_cols`, `DividerElement`, `ProgressBarElement`, `CodeBlockElement`, `ImageElement`, `ImageGridElement`, `SectionHeaderElement`, `HeroElement`, `StatGridElement` / `StatTile`, `TimelineElement` / `TimelineItem`, `BarListElement` / `BarItem`, `RangeBarElement`, `CalloutElement`)
+  - `engine.py`: Windows XP Luna on vintage CRT monitor card renderer (`render_card`, `render_text_card`, `render_table_card`) with exact ink-bbox typography, light-surface contrast adaptation, dynamic height sizing, and system font resolution
+  - `crt_monitor.py`: Parametric beige CRT monitor SVG generator (`build_crt_monitor_svg`, `build_crt_glass_overlay_svg`, `compute_crt_geometry`, `composite_into_crt`), `rsvg-convert` rasterization with pure-PIL fallback, and NumPy CRT scanline/vignette effects
+  - `assets/crt_monitor.svg`: Standalone reference SVG of the vintage beige CRT monitor bezel
+  - `xp_chrome.py`: Authentic Windows XP Luna desktop (Bliss sky/clouds/hills), glossy title bar with caption buttons, menu bar, Explorer ListView headers, segmented green progress bars, notification icons, status bar with resize grip, and Luna taskbar (`start` button + system tray)
+  - `icons.py`: Crisp geometric vector icons (`draw_icon`, `weather_icon_name`) and PIL emoji/tofu sanitizer (`sanitize_for_pil`)
+  - `models.py`: `Card`, `Badge`, `BadgeColor`, `Theme`, `XP_THEME`, `DARK_THEME` (alias), `theme_from_config(...)`, and element models (`TextElement`, `KeyValuesElement`, `TableElement` with `Badge` cells & `mono_cols`, `DividerElement`, `ProgressBarElement`, `CodeBlockElement`, `ImageElement`, `ImageGridElement`, `SectionHeaderElement`, `HeroElement`, `StatGridElement` / `StatTile`, `TimelineElement` / `TimelineItem`, `BarListElement` / `BarItem`, `RangeBarElement`, `CalloutElement`)
 - Command modules are auto-discovered in `bot/commands/__init__.py` (files ending in `_logic.py` are excluded from registration).
 - Background tasks are modularized in `bot/tasks/`:
   - `cs2_rss.py`: `Cs2RssNotifier` for background RSS polling
@@ -74,10 +77,10 @@ When extending this project:
 
 ## Rendering System (Picture Responses)
 
-Commands can reply with high-contrast, dark-mode picture cards instead of plain text.
+Commands reply with nostalgic **Windows XP Luna** application windows displayed inside a **vintage beige CRT monitor** bezel (rendered via parametric SVG + `rsvg-convert` with a pure-PIL fallback, subtle CRT scanlines, curved glass reflection, Bliss wallpaper, and XP taskbar).
 
-### Visual Design Constraint
-**NO ROUNDED CORNERS ANYWHERE**: All cards, boxes, badges, progress bars, code blocks, and borders MUST have sharp, 90-degree rectangular corners. The rendering engine strictly adheres to this.
+### Visual Styles
+Configure via `RENDER_THEME` (`xp` / `luna_blue` default, `olive`, or `silver`) and `RENDER_CARD_WIDTH` (default `800`). All `Card` elements render as native Windows XP controls (Luna glossy title bar, menu bar, Explorer ListView tables, segmented green progress bars, `cmd.exe` code blocks, pale-yellow notification callouts, and recessed status bar with resize grip).
 
 ### How to Port or Add Picture Responses to a Command
 

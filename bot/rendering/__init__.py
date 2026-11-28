@@ -1,8 +1,15 @@
 from __future__ import annotations
 
+from bot.rendering.crt_monitor import (
+    CRTGeometry,
+    build_crt_glass_overlay_svg,
+    build_crt_monitor_svg,
+    compute_crt_geometry,
+)
 from bot.rendering.engine import render_card, render_table_card, render_text_card
 from bot.rendering.models import (
     DARK_THEME,
+    XP_THEME,
     Badge,
     BadgeColor,
     BarItem,
@@ -34,6 +41,7 @@ __all__ = [
     "BadgeColor",
     "BarItem",
     "BarListElement",
+    "CRTGeometry",
     "CalloutElement",
     "Card",
     "CardElement",
@@ -54,6 +62,10 @@ __all__ = [
     "Theme",
     "TimelineElement",
     "TimelineItem",
+    "XP_THEME",
+    "build_crt_glass_overlay_svg",
+    "build_crt_monitor_svg",
+    "compute_crt_geometry",
     "render_card",
     "render_table_card",
     "render_text_card",

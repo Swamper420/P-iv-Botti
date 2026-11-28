@@ -258,7 +258,7 @@ class MumbleConfig:
 
 @dataclass(frozen=True)
 class RenderingConfig:
-    theme: str = "dark"
+    theme: str = "xp"
     card_width: int = 800
     font_family: str = "auto"
 
@@ -1017,7 +1017,7 @@ class BotConfig:
             raise ValueError("RENDER_CARD_WIDTH must be between 300 and 4000")
 
         rendering_config = RenderingConfig(
-            theme=os.getenv("RENDER_THEME", "dark").strip() or "dark",
+            theme=os.getenv("RENDER_THEME", "xp").strip() or "xp",
             card_width=render_card_width,
             font_family=os.getenv("RENDER_FONT_FAMILY", "auto").strip() or "auto",
         )

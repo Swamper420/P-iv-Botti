@@ -220,7 +220,7 @@ class ConfigTests(unittest.TestCase):
             with patch.dict(os.environ, env, clear=True):
                 config = BotConfig.from_environment()
 
-        self.assertEqual(config.rendering.theme, "dark")
+        self.assertEqual(config.rendering.theme, "xp")
         self.assertEqual(config.rendering.card_width, 800)
         self.assertEqual(config.rendering.font_family, "auto")
 
