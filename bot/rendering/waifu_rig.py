@@ -30,13 +30,13 @@ CENTER_X = 75.0  # mirror axis and the x the actor calls "her position"
 GROUND_Y = 318.0
 BODY_HEIGHT = GROUND_Y
 WAIST_Y = 151.0
-SKIRT_STRETCH = 1.27  # lengthens the skirt to the knee
+SKIRT_STRETCH = 1.0  # preserve the sprite's pleated mini-skirt length so thighs show
 NECK: Point = (72.0, 88.0)
 FACE_CENTER: Point = (62.0, 56.0)
 
 # Screen-left ("far") and screen-right ("near") joints
 SHOULDERS: tuple[Point, Point] = ((48.5, 109.0), (106.0, 106.0))
-HIPS: tuple[Point, Point] = (((67.0, 176.0)), ((83.0, 176.0)))
+HIPS: tuple[Point, Point] = (((64.5, 176.0)), ((85.5, 176.0)))
 UPPER_ARM, FOREARM = 41.0, 31.0
 THIGH, SHIN = 66.0, 66.0
 ANKLE_H = 11.0
@@ -46,8 +46,11 @@ HIP_HEIGHT = GROUND_Y - ANKLE_H - HIPS[0][1]
 _INK = (6, 14, 50, 255)
 _HAIR = (27, 52, 103, 255)
 _SKIN = (253, 188, 122, 255)
+_SKIN_FAR = (242, 168, 102, 255)
 _SKIN_SHADE = (247, 146, 88, 255)
-_LEGGING = ((38, 43, 66, 255), (54, 60, 90, 255))  # far, near
+_SKIN_SHADE_FAR = (228, 128, 76, 255)
+_SKIN_HIGHLIGHT = (255, 214, 158, 255)
+_LEGGING = ((38, 43, 66, 255), (54, 60, 90, 255))  # far, near (knee-high socks)
 _LEGGING_LIGHT = ((47, 53, 79, 255), (72, 80, 116, 255))
 _SHOE = ((45, 140, 52, 255), (66, 186, 72, 255))
 _SOLE = (240, 243, 250, 255)
@@ -432,10 +435,12 @@ class _Pen:
         return (p[0] - CANVAS_X0) * self.scale, (p[1] - CANVAS_Y0) * self.scale
 
     def tapered(self, joints: Sequence[tuple[Point, float]], fill: tuple[int, ...], grow: float = 0.0,
-                shift: Point = (0.0, 0.0)) -> None:
+                shift: Point = (0.0, 0.0), cap_start: bool = True) -> None:
         """Fill a rounded tube through ``joints`` ((x, y), diameter)."""
         pts = [(self.px((p[0] + shift[0], p[1] + shift[1])), (d / 2.0 + grow) * self.scale) for p, d in joints]
-        for (p, r) in pts:
+        for idx, (p, r) in enumerate(pts):
+            if idx == 0 and not cap_start:
+                continue
             self.draw.ellipse([p[0] - r, p[1] - r, p[0] + r, p[1] + r], fill=fill)
         for (p, r0), (q, r1) in zip(pts, pts[1:]):
             dx, dy = q[0] - p[0], q[1] - p[1]
@@ -473,15 +478,105 @@ def _soft_chain(a: Point, joint: Point, c: Point, widths: tuple[float, float, fl
     return chain
 
 
+def _lerp_pt(a: Point, b: Point, t: float) -> Point:
+    return (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+
+
+def _segment_back_normal(a: Point, b: Point) -> Point:
+    """Unit normal perpendicular to segment a->b pointing toward screen-right (her back)."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    d = math.hypot(dx, dy) or 1e-6
+    nx, ny = dy / d, -dx / d
+    return (nx, ny) if nx >= 0.0 else (-nx, -ny)
+
+
+def _thick_leg_chains(
+    hip: Point, knee: Point, ankle: Point
+) -> tuple[list[tuple[Point, float]], list[tuple[Point, float]], tuple[Point, Point]]:
+    """Build smooth full-leg and knee-high-sock chains with plush anime thighs and sculpted calves."""
+    t_nx, t_ny = _segment_back_normal(hip, knee)
+    s_nx, s_ny = _segment_back_normal(knee, ankle)
+
+    def thigh_pt(t: float, back_bulge: float) -> Point:
+        p = _lerp_pt(hip, knee, t)
+        return (p[0] + t_nx * back_bulge, p[1] + t_ny * back_bulge)
+
+    def shin_pt(t: float, back_bulge: float) -> Point:
+        p = _lerp_pt(knee, ankle, t)
+        return (p[0] + s_nx * back_bulge, p[1] + s_ny * back_bulge)
+
+    # Smoothly sampled plush thigh profile (hip -> pre-knee)
+    full: list[tuple[Point, float]] = []
+    for t in (0.00, 0.14, 0.28, 0.42, 0.56, 0.68, 0.78):
+        # Smooth bell fullness peaking in the upper-mid thigh, tapering cleanly into the knee
+        bulge = 2.6 * math.sin(math.pi * min(1.0, t / 0.85))
+        width = 35.0 + 4.5 * math.sin(math.pi * (t / 0.72) ** 0.8) - 14.5 * (t / 0.78) ** 2.1
+        full.append((thigh_pt(t, bulge), width))
+
+    # Smooth rounded knee bend
+    k = 0.22
+    before = thigh_pt(1.0 - k, 0.4)
+    after = shin_pt(k, 0.7)
+    for u, w in ((0.0, 21.0), (0.33, 19.6), (0.67, 19.3), (1.0, 19.8)):
+        full.append((_bend(before, knee, after, u), w))
+
+    # Smoothly sampled calf -> slender ankle
+    shin_samples = (
+        (0.24, 1.3, 20.6),
+        (0.36, 2.1, 21.2),
+        (0.50, 1.6, 18.8),
+        (0.66, 0.8, 15.2),
+        (0.84, 0.2, 12.0),
+        (1.00, 0.0, 10.4),
+    )
+    for t, bulge, w in shin_samples:
+        full.append((shin_pt(t, bulge), w))
+
+    # Knee-high socks start right below the knee with a clean straight cuff band
+    cuff_center = shin_pt(0.18, 0.9)
+    cuff_w = 20.0
+    sock: list[tuple[Point, float]] = [(cuff_center, cuff_w)]
+    for t, bulge, w in shin_samples:
+        sock.append((shin_pt(t, bulge), w))
+
+    cuff_half = cuff_w / 2.0 + 0.9
+    cuff_line = (
+        (cuff_center[0] - s_nx * cuff_half, cuff_center[1] - s_ny * cuff_half),
+        (cuff_center[0] + s_nx * cuff_half, cuff_center[1] + s_ny * cuff_half),
+    )
+    return full, sock, cuff_line
+
+
 def _draw_leg(pen: _Pen, pose: RigPose, idx: int) -> None:
     foot = pose.near_foot if idx else pose.far_foot
     hip = (HIPS[idx][0], HIPS[idx][1] + pose.body_drop)
     knee, ankle = solve_leg(hip, (CENTER_X + foot.x, GROUND_Y - ANKLE_H - foot.lift))
-    chain = _soft_chain(hip, knee, ankle, (25.0, 17.0, 10.5))
-    pen.tapered(chain, _INK, grow=1.25)
-    pen.tapered(chain, _LEGGING[idx])
-    light = [((p[0], p[1]), d * 0.45) for p, d in chain]
-    pen.tapered(light, _LEGGING_LIGHT[idx], shift=(-2.2, 0.0))
+    full_chain, sock_chain, cuff_line = _thick_leg_chains(hip, knee, ankle)
+
+    # Outer dark ink silhouette for the entire leg
+    pen.tapered(full_chain, _INK, grow=1.35)
+
+    # Bare warm skin thighs & knees with cel-shading matching her arms/face
+    skin_shade = _SKIN_SHADE if idx else _SKIN_SHADE_FAR
+    skin_base = _SKIN if idx else _SKIN_FAR
+    pen.tapered(full_chain, skin_shade)
+    pen.tapered([(p, d * 0.82) for p, d in full_chain], skin_base, shift=(-1.8, -0.4))
+    if idx:
+        # Soft front-thigh highlight on the near leg
+        thigh_hi = [(p, d * 0.28) for p, d in full_chain[:7]]
+        pen.tapered(thigh_hi, _SKIN_HIGHLIGHT, shift=(-5.0, -0.4))
+
+    # Dark navy knee-high socks (matching her sailor skirt) with clean cuff line
+    pen.tapered(sock_chain, _INK, grow=1.25, cap_start=False)
+    pen.tapered(sock_chain, _LEGGING[idx], cap_start=False)
+    sock_light = [(p, d * 0.45) for p, d in sock_chain]
+    pen.tapered(sock_light, _LEGGING_LIGHT[idx], shift=(-2.0, 0.0), cap_start=False)
+    pen.draw.line(
+        [pen.px(cuff_line[0]), pen.px(cuff_line[1])],
+        fill=_INK,
+        width=max(2, int(round(1.6 * pen.scale))),
+    )
+
     # Sneaker, rotated by the foot pitch around the ankle
     a = math.radians(foot.pitch)
 
