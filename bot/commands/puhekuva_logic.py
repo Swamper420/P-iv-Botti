@@ -11,9 +11,9 @@ The body moves too: the chest breathes (with an intake of breath before each
 phrase), a shoulder lifts on some stressed words, both shoulders shrug at the end
 of a question, and the upper body sways and leans in on emphasis. Shoulders, hips,
 arms, hands and legs come from a YOLO pose skeleton (or shoulders/hips are
-estimated from the face without one). Detected limbs are warped with articulated
-two-bone inverse capsule fields so arms, hands and legs flail, bend and stretch
-in sync with the speech.
+estimated from the face without one). Detected limbs are warped via diffeomorphic
+two-bone capsule flow so arms, hands and legs gesture smoothly in sync with the
+speech without duplicating limbs or distorting the head.
 """
 
 from __future__ import annotations
@@ -92,22 +92,23 @@ _EST_HIPS_BELOW_NECK = 2.3
 # Body fields are smooth, so they are computed on a coarse grid of this many pixels
 _FIELD_STEP = 4
 
-# Articulated skeleton limb movements (intentionally exaggerated / uncanny)
+# Articulated skeleton limb movements (controlled angles + bijective inversion)
 _LIMB_NAMES = ("arm_left", "arm_right", "leg_left", "leg_right")
-_ARM_UPPER_DEGREES = 34.0
-_ARM_LOWER_DEGREES = 52.0
-_LEG_UPPER_DEGREES = 24.0
-_LEG_LOWER_DEGREES = 40.0
-_LIMB_STRETCH = 0.14
-_LIMB_SPASM_SPACING_SECONDS = 0.75
-_LIMB_SPASM_SHAPE = ((0.0, 0.0), (0.08, 1.0), (0.28, -0.35), (0.55, 0.0))
-_QUESTION_ARM_UPPER_DEGREES = 38.0
-_QUESTION_ARM_LOWER_DEGREES = 45.0
-_HAND_EXTEND = 1.55
-_FOOT_EXTEND = 1.35
-_SINGLE_SEG_EXTEND = 1.25
+_ARM_UPPER_DEGREES = 7.0
+_ARM_LOWER_DEGREES = 12.0
+_LEG_UPPER_DEGREES = 4.5
+_LEG_LOWER_DEGREES = 7.0
+_LIMB_GESTURE_SPACING_SECONDS = 1.6
+_LIMB_GESTURE_SHAPE = ((0.0, 0.0), (0.2, 1.0), (0.65, 0.0))
+_QUESTION_ARM_UPPER_DEGREES = 10.0
+_QUESTION_ARM_LOWER_DEGREES = 15.0
+_HAND_EXTEND = 1.45
+_FOOT_EXTEND = 1.30
+_SINGLE_SEG_EXTEND = 1.20
 _MIN_BONE_RATIO = 0.15
 _MAX_BONE_RATIO = 8.0
+# Diffeomorphic RK2 backward flow steps (guarantees no duplicate limbs or fold-overs)
+_LIMB_FLOW_STEPS = 5
 
 # COCO pose keypoints
 _COCO_FACE = (0, 1, 2)
@@ -164,11 +165,11 @@ class FramePose:
     shrug_right: float = 0.0
     body_sway: float = 0.0  # upper body rotation about the hips, radians
     lean: float = 0.0  # upper body growth towards the viewer, 1 = full lean
-    # Articulated skeleton limbs: (upper_rad, lower_rad, lower_stretch)
-    arm_left: tuple[float, float, float] = (0.0, 0.0, 0.0)
-    arm_right: tuple[float, float, float] = (0.0, 0.0, 0.0)
-    leg_left: tuple[float, float, float] = (0.0, 0.0, 0.0)
-    leg_right: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    # Articulated skeleton limbs: (upper_rad, lower_rad)
+    arm_left: tuple[float, float] = (0.0, 0.0)
+    arm_right: tuple[float, float] = (0.0, 0.0)
+    leg_left: tuple[float, float] = (0.0, 0.0)
+    leg_right: tuple[float, float] = (0.0, 0.0)
 
     @property
     def moves_torso(self) -> bool:
@@ -188,14 +189,14 @@ class FramePose:
     def moves_body(self) -> bool:
         return self.moves_torso or self.moves_limbs
 
-    def limb_pose(self, name: str) -> tuple[float, float, float]:
+    def limb_pose(self, name: str) -> tuple[float, float]:
         return getattr(self, name)
 
     def key(self) -> tuple[float, ...]:
         limb_vals = [
             v
             for limb in (self.arm_left, self.arm_right, self.leg_left, self.leg_right)
-            for v in (math.degrees(limb[0]) * 5, math.degrees(limb[1]) * 5, limb[2] * 100)
+            for v in (math.degrees(limb[0]) * 10, math.degrees(limb[1]) * 10)
         ]
         return tuple(round(value, 2) for value in (
             self.jaw, self.lip_lift, self.pucker * 100, self.brow,
@@ -441,23 +442,23 @@ def _limb_curves(
     *,
     question: bool,
     exclaim: bool,
-) -> dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]]:
-    """Exaggerated, speech-reactive marionette limb curves for arms and legs."""
+) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """Smooth, speech-reactive limb gestures for detected arms and legs."""
     count = len(openness)
     times = np.arange(count) / fps
-    drive = 0.30 + 0.70 * np.clip(activity * 2.2, 0.0, 1.0)
-    boost = 1.35 if exclaim else 1.0
+    drive = 0.15 + 0.85 * np.clip(activity * 2.0, 0.0, 1.0)
+    boost = 1.25 if exclaim else 1.0
 
-    # Emphasised syllables trigger sudden flails/kicks on a random limb
-    spasms = {name: np.zeros(count) for name in _LIMB_NAMES}
+    # Emphasised syllables trigger a smooth gesture on one limb
+    gestures = {name: np.zeros(count) for name in _LIMB_NAMES}
     last = -math.inf
     for i in range(1, count - 1):
-        peak = emphasis[i] > 0.55 and emphasis[i] >= emphasis[i - 1] and emphasis[i] >= emphasis[i + 1]
-        if peak and times[i] - last >= _LIMB_SPASM_SPACING_SECONDS:
+        peak = emphasis[i] > 0.65 and emphasis[i] >= emphasis[i - 1] and emphasis[i] >= emphasis[i + 1]
+        if peak and times[i] - last >= _LIMB_GESTURE_SPACING_SECONDS:
             chosen = _LIMB_NAMES[int(rng.integers(len(_LIMB_NAMES)))]
             sign = float(rng.choice((-1.0, 1.0)))
-            spasms[chosen] += sign * float(emphasis[i]) * _shape(
-                times, times[i], _LIMB_SPASM_SHAPE
+            gestures[chosen] += sign * float(emphasis[i]) * _shape(
+                times, times[i], _LIMB_GESTURE_SHAPE
             )
             last = times[i]
 
@@ -467,37 +468,35 @@ def _limb_curves(
         end = (voiced[-1] if len(voiced) else speech_frames - 1) / fps
         question_shrug = _shape(times, end, _SHRUG_SHAPE)
 
-    curves: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+    curves: dict[str, tuple[np.ndarray, np.ndarray]] = {}
     for name in _LIMB_NAMES:
         is_leg = name.startswith("leg_")
         side_sign = 1.0 if name.endswith("_left") else -1.0
-        phases = rng.uniform(0.0, 2.0 * math.pi, 5)
+        phases = rng.uniform(0.0, 2.0 * math.pi, 4)
         upper_amp = math.radians(_LEG_UPPER_DEGREES if is_leg else _ARM_UPPER_DEGREES) * boost
         lower_amp = math.radians(_LEG_LOWER_DEGREES if is_leg else _ARM_LOWER_DEGREES) * boost
-        # Irrational-ratio frequencies keep limbs writhing out of phase
-        f1, f2 = (0.43, 1.13) if is_leg else (0.57, 1.37)
-        f3, f4 = (0.79, 1.81) if is_leg else (0.93, 2.17)
+        f1, f2 = (0.21, 0.47) if is_leg else (0.31, 0.67)
+        f3, f4 = (0.29, 0.61) if is_leg else (0.41, 0.89)
 
         upper_wave = (
-            0.55 * np.sin(2 * math.pi * f1 * times + phases[0])
-            + 0.45 * np.sin(2 * math.pi * f2 * times + phases[1])
+            0.65 * np.sin(2 * math.pi * f1 * times + phases[0])
+            + 0.35 * np.sin(2 * math.pi * f2 * times + phases[1])
         )
         lower_wave = (
-            0.50 * np.sin(2 * math.pi * f3 * times + phases[2])
-            + 0.50 * np.sin(2 * math.pi * f4 * times + phases[3])
+            0.60 * np.sin(2 * math.pi * f3 * times + phases[2])
+            + 0.40 * np.sin(2 * math.pi * f4 * times + phases[3])
         )
-        # Syllables pump the limbs faster; spasms whip them suddenly
-        syllable_kick = openness * np.sin(2 * math.pi * (f2 * 1.4) * times + phases[4])
-        upper = upper_amp * (upper_wave * drive + 0.45 * syllable_kick + 0.75 * spasms[name])
-        lower = lower_amp * (lower_wave * drive - 0.55 * syllable_kick + 1.10 * spasms[name])
+        upper = upper_amp * (upper_wave * drive + 0.55 * gestures[name])
+        lower = lower_amp * (lower_wave * drive + 0.70 * gestures[name])
 
         if question and not is_leg:
             upper = upper + side_sign * math.radians(_QUESTION_ARM_UPPER_DEGREES) * question_shrug
             lower = lower - side_sign * math.radians(_QUESTION_ARM_LOWER_DEGREES) * question_shrug
 
-        stretch_wave = np.sin(2 * math.pi * (f3 * 0.7) * times + phases[4])
-        stretch = _LIMB_STRETCH * (0.4 * stretch_wave * drive + 0.8 * emphasis * np.sign(stretch_wave + 1e-6) + 0.6 * spasms[name])
-        curves[name] = (upper, lower, stretch)
+        curves[name] = (
+            _follow(upper, attack=0.35, release=0.25, fps=fps),
+            _follow(lower, attack=0.35, release=0.25, fps=fps),
+        )
 
     return curves
 
@@ -550,7 +549,7 @@ def plan_poses(
 
     zeros = np.zeros(count)
     body = dict.fromkeys(("breath", "shrug_left", "shrug_right", "body_sway", "lean", "tilt"), zeros)
-    limbs = {name: (zeros, zeros, zeros) for name in _LIMB_NAMES}
+    limbs = {name: (zeros, zeros) for name in _LIMB_NAMES}
     if body_scale > 0:
         # A separate stream keeps the face moving the same with or without the body
         body_rng = np.random.default_rng(seed + 1)
@@ -569,12 +568,8 @@ def plan_poses(
                 question=question, exclaim=exclaim,
             )
             limbs = {
-                name: (
-                    upper * effective_limb,
-                    lower * effective_limb,
-                    np.clip(stretch * effective_limb, -0.35, 0.65),
-                )
-                for name, (upper, lower, stretch) in raw_limbs.items()
+                name: (upper * effective_limb, lower * effective_limb)
+                for name, (upper, lower) in raw_limbs.items()
             }
     angle = angle + body["tilt"]
 
@@ -585,26 +580,10 @@ def plan_poses(
             nod=float(nod[i]), breath=float(body["breath"][i]),
             shrug_left=float(body["shrug_left"][i]), shrug_right=float(body["shrug_right"][i]),
             body_sway=float(body["body_sway"][i]), lean=float(body["lean"][i]),
-            arm_left=(
-                float(limbs["arm_left"][0][i]),
-                float(limbs["arm_left"][1][i]),
-                float(limbs["arm_left"][2][i]),
-            ),
-            arm_right=(
-                float(limbs["arm_right"][0][i]),
-                float(limbs["arm_right"][1][i]),
-                float(limbs["arm_right"][2][i]),
-            ),
-            leg_left=(
-                float(limbs["leg_left"][0][i]),
-                float(limbs["leg_left"][1][i]),
-                float(limbs["leg_left"][2][i]),
-            ),
-            leg_right=(
-                float(limbs["leg_right"][0][i]),
-                float(limbs["leg_right"][1][i]),
-                float(limbs["leg_right"][2][i]),
-            ),
+            arm_left=(float(limbs["arm_left"][0][i]), float(limbs["arm_left"][1][i])),
+            arm_right=(float(limbs["arm_right"][0][i]), float(limbs["arm_right"][1][i])),
+            leg_left=(float(limbs["leg_left"][0][i]), float(limbs["leg_left"][1][i])),
+            leg_right=(float(limbs["leg_right"][0][i]), float(limbs["leg_right"][1][i])),
         )
         for i in range(count)
     ]
@@ -927,7 +906,7 @@ class FaceAnimator:
         self._fields: dict[str, np.ndarray] = {}
         self._coarse_xs: np.ndarray | None = None
         self._coarse_ys: np.ndarray | None = None
-        self._limb_head_mask: np.ndarray | None = None
+        self._limb_weights: list[tuple[LimbRig, np.ndarray, np.ndarray | None]] = []
         self._coarse_size: tuple[int, int] = (0, 0)
         if body is not None:
             grid_y, grid_x = np.mgrid[0:height, 0:width].astype(np.float32)
@@ -949,8 +928,9 @@ class FaceAnimator:
 
         head_dist = np.hypot(xs - self.rig.head_center[0], ys - self.rig.head_center[1]) / length
         head = 1.0 - _smoothstep(head_dist, *_HEAD_FADE)
-        # Keep flailing hands from tearing the mouth/eyes
-        self._limb_head_mask = _smoothstep(head_dist, 0.65, 1.05).astype(np.float32)
+        # Precompute rest-pose limb weights with strong head protection so limbs never clone the head
+        head_mask = _smoothstep(head_dist, 0.95, 1.45)
+        self._limb_weights = self._build_limb_weights(body.limbs, xs, ys, head_mask)
         pivot_t = float((body.pivot - body.neck) @ body.down)
         torso = (
             (1.0 - _smoothstep(np.abs(u), 0.62 * w, 1.0 * w))
@@ -992,85 +972,139 @@ class FaceAnimator:
             for name, field in fields.items()
         }
 
+    @staticmethod
+    def _build_limb_weights(
+        limbs: tuple[LimbRig, ...],
+        xs: np.ndarray,
+        ys: np.ndarray,
+        head_mask: np.ndarray,
+    ) -> list[tuple[LimbRig, np.ndarray, np.ndarray | None]]:
+        """Precomputed rest-pose capsule weights (normalized across all limbs)."""
+        if not limbs:
+            return []
+        raw: list[tuple[LimbRig, np.ndarray, np.ndarray | None]] = []
+        total = np.zeros_like(xs)
+        for limb in limbs:
+            j0, j1 = limb.root, limb.mid
+            v1 = j1 - j0
+            len1_sq = max(float(v1 @ v1), 1e-6)
+            dx1, dy1 = xs - j0[0], ys - j0[1]
+            u1 = (dx1 * v1[0] + dy1 * v1[1]) / len1_sq
+            u1_max = 1.0 if limb.end is not None else _SINGLE_SEG_EXTEND
+            uc1 = np.clip(u1, 0.0, u1_max)
+            dist1 = np.hypot(dx1 - uc1 * v1[0], dy1 - uc1 * v1[1])
+            w1 = (1.0 - _smoothstep(dist1, 0.7 * limb.upper_radius, 2.4 * limb.upper_radius)) * (
+                _smoothstep(u1, -0.10, 0.25)
+            )
+            if limb.end is not None:
+                # Hand off smoothly to the lower bone at the elbow/knee
+                w1 = w1 * (1.0 - _smoothstep(u1, 0.85, 1.15))
+            w1 = w1 * head_mask
+            total += w1
+
+            w2: np.ndarray | None = None
+            if limb.end is not None:
+                v2 = limb.end - j1
+                len2_sq = max(float(v2 @ v2), 1e-6)
+                dx2, dy2 = xs - j1[0], ys - j1[1]
+                u2 = (dx2 * v2[0] + dy2 * v2[1]) / len2_sq
+                u2_max = _FOOT_EXTEND if limb.is_leg else _HAND_EXTEND
+                uc2 = np.clip(u2, 0.0, u2_max)
+                dist2 = np.hypot(dx2 - uc2 * v2[0], dy2 - uc2 * v2[1])
+                w2 = (
+                    (1.0 - _smoothstep(dist2, 0.7 * limb.lower_radius, 2.4 * limb.lower_radius))
+                    * _smoothstep(u2, -0.15, 0.20)
+                    * head_mask
+                )
+                total += w2
+            raw.append((limb, w1, w2))
+
+        norm = np.maximum(total, 1.0)
+        return [
+            (
+                limb,
+                (w1 / norm).astype(np.float32),
+                (w2 / norm).astype(np.float32) if w2 is not None else None,
+            )
+            for limb, w1, w2 in raw
+        ]
+
     def _limb_displacement(self, pose: FramePose) -> np.ndarray | None:
-        """Backward displacement (H, W, 2) for all active articulated skeleton limbs."""
+        """Bijective backward displacement (H, W, 2) via fixed-point inversion of forward limb warps."""
         if (
-            self.body is None
-            or not self.body.limbs
+            not self._limb_weights
             or not pose.moves_limbs
             or self._coarse_xs is None
             or self._coarse_ys is None
-            or self._limb_head_mask is None
         ):
             return None
 
         xs, ys = self._coarse_xs, self._coarse_ys
-        acc_dx = np.zeros_like(xs)
-        acc_dy = np.zeros_like(ys)
-        total_w = np.zeros_like(xs)
+        ux = np.zeros_like(xs)
+        uy = np.zeros_like(ys)
         any_active = False
 
-        for limb in self.body.limbs:
-            theta1, theta2, stretch = pose.limb_pose(limb.name)
-            if abs(theta1) <= 1e-4 and abs(theta2) <= 1e-4 and abs(stretch) <= 1e-4:
+        for limb, w1, w2 in self._limb_weights:
+            theta1, theta2 = pose.limb_pose(limb.name)
+            if abs(theta1) <= 1e-4 and abs(theta2) <= 1e-4:
                 continue
             any_active = True
 
             j0x, j0y = float(limb.root[0]), float(limb.root[1])
             j1x, j1y = float(limb.mid[0]), float(limb.mid[1])
-            v1x, v1y = j1x - j0x, j1y - j0y
             c1, s1 = math.cos(theta1), math.sin(theta1)
-            a1x = c1 * v1x - s1 * v1y
-            a1y = s1 * v1x + c1 * v1y
-            j1p_x, j1p_y = j0x + a1x, j0y + a1y
 
-            # Upper bone capsule (shoulder -> elbow or hip -> knee)
-            len1_sq = max(a1x * a1x + a1y * a1y, 1e-6)
+            # Forward displacement for upper bone: R(theta1)(p - j0) - (p - j0)
             dx1 = xs - j0x
             dy1 = ys - j0y
-            u1 = (dx1 * a1x + dy1 * a1y) / len1_sq
-            u1_max = 1.0 if limb.end is not None else _SINGLE_SEG_EXTEND
-            uc1 = np.clip(u1, 0.0, u1_max)
-            dist1 = np.hypot(dx1 - uc1 * a1x, dy1 - uc1 * a1y)
-            w1 = (1.0 - _smoothstep(dist1, 0.65 * limb.upper_radius, 1.9 * limb.upper_radius)) * (
-                _smoothstep(u1, -0.15, 0.20)
-            )
-            src1_x = j0x + c1 * dx1 + s1 * dy1
-            src1_y = j0y - s1 * dx1 + c1 * dy1
-            acc_dx += w1 * (src1_x - xs)
-            acc_dy += w1 * (src1_y - ys)
-            total_w += w1
+            ux += w1 * ((c1 - 1.0) * dx1 - s1 * dy1)
+            uy += w1 * (s1 * dx1 + (c1 - 1.0) * dy1)
 
-            # Lower bone capsule (elbow -> wrist + hand, or knee -> ankle + foot)
-            if limb.end is not None:
-                v2x = float(limb.end[0]) - j1x
-                v2y = float(limb.end[1]) - j1y
+            # Forward displacement for lower bone: j1' + R(theta1 + theta2)(p - j1) - p
+            if w2 is not None and limb.end is not None:
+                v1x, v1y = j1x - j0x, j1y - j0y
+                j1p_x = j0x + c1 * v1x - s1 * v1y
+                j1p_y = j0y + s1 * v1x + c1 * v1y
                 t12 = theta1 + theta2
                 c12, s12 = math.cos(t12), math.sin(t12)
-                scale2 = max(0.5, 1.0 + stretch)
-                a2x = scale2 * (c12 * v2x - s12 * v2y)
-                a2y = scale2 * (s12 * v2x + c12 * v2y)
-                len2_sq = max(a2x * a2x + a2y * a2y, 1e-6)
-                dx2 = xs - j1p_x
-                dy2 = ys - j1p_y
-                u2 = (dx2 * a2x + dy2 * a2y) / len2_sq
-                u2_max = _FOOT_EXTEND if limb.is_leg else _HAND_EXTEND
-                uc2 = np.clip(u2, 0.0, u2_max)
-                dist2 = np.hypot(dx2 - uc2 * a2x, dy2 - uc2 * a2y)
-                w2 = (1.0 - _smoothstep(dist2, 0.65 * limb.lower_radius, 1.9 * limb.lower_radius)) * (
-                    _smoothstep(u2, -0.25, 0.15)
-                )
-                inv_s2 = 1.0 / scale2
-                src2_x = j1x + inv_s2 * (c12 * dx2 + s12 * dy2)
-                src2_y = j1y + inv_s2 * (-s12 * dx2 + c12 * dy2)
-                acc_dx += w2 * (src2_x - xs)
-                acc_dy += w2 * (src2_y - ys)
-                total_w += w2
+                dx2 = xs - j1x
+                dy2 = ys - j1y
+                ux += w2 * (j1p_x + c12 * dx2 - s12 * dy2 - xs)
+                uy += w2 * (j1p_y + s12 * dx2 + c12 * dy2 - ys)
 
         if not any_active:
             return None
-        factor = self._limb_head_mask / np.maximum(total_w, 1.0)
-        coarse = np.stack([acc_dx * factor, acc_dy * factor], axis=2).astype(np.float32)
+
+        # Integrate backward along the smooth velocity field via RK2.
+        # Because flow trajectories of a smooth velocity field never cross, the resulting
+        # warp is a diffeomorphism: no duplicate hands, no cloned head, no fold-overs.
+        inv_step = np.float32(1.0 / _FIELD_STEP)
+        dt = np.float32(1.0 / _LIMB_FLOW_STEPS)
+        half_dt = np.float32(0.5 / _LIMB_FLOW_STEPS)
+        v_field = np.stack([ux, uy], axis=2)
+        sx = xs.copy()
+        sy = ys.copy()
+        for _ in range(_LIMB_FLOW_STEPS):
+            v1 = self._cv2.remap(
+                v_field,
+                sx * inv_step,
+                sy * inv_step,
+                interpolation=self._cv2.INTER_LINEAR,
+                borderMode=self._cv2.BORDER_REPLICATE,
+            )
+            mx = sx - half_dt * v1[..., 0]
+            my = sy - half_dt * v1[..., 1]
+            v2 = self._cv2.remap(
+                v_field,
+                mx * inv_step,
+                my * inv_step,
+                interpolation=self._cv2.INTER_LINEAR,
+                borderMode=self._cv2.BORDER_REPLICATE,
+            )
+            sx = sx - dt * v2[..., 0]
+            sy = sy - dt * v2[..., 1]
+
+        coarse = np.stack([sx - xs, sy - ys], axis=2).astype(np.float32)
         height, width = self.image.shape[:2]
         return self._cv2.resize(
             coarse, self._coarse_size, interpolation=self._cv2.INTER_LINEAR

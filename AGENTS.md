@@ -29,7 +29,7 @@ When extending this project:
   - `naama.py` + `naama_logic.py` (YOLO masks + InsightFace 3D landmarks; folds each face along its own `MirrorAxis`, YOLO pose as fallback)
   - `niilo.py` + `niilo_logic.py`
   - `paranna.py` + `paranna_logic.py`
-  - `puhekuva.py` + `puhekuva_logic.py` (`x puhuu: <teksti>` on/answering a picture: TTS speech + lip-synced face warp MP4; loudness drives the jaw, spectral centroid rounds/spreads the lips, painted teeth/tongue, blinks, brow lifts, head sway; body breathing with pre-phrase inhale behind a 0.36 s lead-in, emphasis shoulder lifts, question shrug + head tilt, upper-body sway and lean-in as precomputed displacement fields from a YOLO pose `BodyRig` or one estimated from the face, plus exaggerated articulated two-bone `LimbRig` capsule warps for detected skeleton arms, hands, and legs; voice-only fallback without a face)
+  - `puhekuva.py` + `puhekuva_logic.py` (`x puhuu: <teksti>` on/answering a picture: TTS speech + lip-synced face warp MP4; loudness drives the jaw, spectral centroid rounds/spreads the lips, painted teeth/tongue, blinks, brow lifts, head sway; body breathing with pre-phrase inhale behind a 0.36 s lead-in, emphasis shoulder lifts, question shrug + head tilt, upper-body sway and lean-in as precomputed displacement fields from a YOLO pose `BodyRig` or one estimated from the face, plus diffeomorphic two-bone `LimbRig` capsule flow warps for detected skeleton arms, hands, and legs; voice-only fallback without a face)
   - `mine.py` + `mine_logic.py`
   - `meme.py` + `meme_logic.py`
   - `mumble.py` + `mumble_logic.py`

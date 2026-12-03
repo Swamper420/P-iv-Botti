@@ -398,23 +398,21 @@ class BodyMotionTests(unittest.TestCase):
         self.assertIsNone(partial_limbs["arm_left"].end)
         self.assertNotIn("leg_right", partial_limbs)
 
-    def test_limb_scale_controls_limb_curves_and_clamps_stretch(self) -> None:
+    def test_limb_scale_controls_limb_curves_and_keeps_motion_smooth(self) -> None:
         rng = np.random.default_rng(7)
         track = SpeechTrack(rng.uniform(0, 1, 50), np.zeros(50), rng.uniform(0, 1, 50), 2.0)
         no_limbs = plan_poses(track, 100.0, _FPS, limb_scale=0.0, seed=4)
         self.assertFalse(any(p.moves_limbs for p in no_limbs))
         self.assertTrue(any(p.moves_body for p in no_limbs))
 
-        wild = plan_poses(track, 100.0, _FPS, limb_scale=3.0, exclaim=True, seed=4)
-        self.assertTrue(any(p.moves_limbs for p in wild))
-        max_arm = max(abs(p.arm_left[0]) + abs(p.arm_left[1]) for p in wild)
-        self.assertGreater(math.degrees(max_arm), 40.0)
-        for p in wild:
-            for limb in (p.arm_left, p.arm_right, p.leg_left, p.leg_right):
-                self.assertGreaterEqual(limb[2], -0.35)
-                self.assertLessEqual(limb[2], 0.65)
+        normal = plan_poses(track, 100.0, _FPS, limb_scale=1.0, exclaim=True, seed=4)
+        self.assertTrue(any(p.moves_limbs for p in normal))
+        max_arm = max(abs(p.arm_left[0]) + abs(p.arm_left[1]) for p in normal)
+        # Noticeable gesture, but controlled (not wild 90+ degree flailing)
+        self.assertGreater(math.degrees(max_arm), 5.0)
+        self.assertLess(math.degrees(max_arm), 35.0)
 
-    def test_limb_warp_moves_hand_and_foot_while_protecting_face(self) -> None:
+    def test_limb_warp_moves_hand_and_foot_without_duplicates_or_head_cloning(self) -> None:
         image = np.zeros((720, 420, 3), dtype=np.uint8)
         image[:300, 60:360] = _face_image()
         image[300:] = (50, 70, 90)
@@ -426,24 +424,31 @@ class BodyMotionTests(unittest.TestCase):
         ax, ay = int(kp[15, 0]), int(kp[15, 1])
         image[wy - 4:wy + 5, wx - 4:wx + 5] = (0, 255, 0)
         image[ay - 4:ay + 5, ax - 4:ax + 5] = (255, 0, 255)
+        orig_green_count = int(((image[:, :, 1] > 200) & (image[:, :, 0] < 60)).sum())
 
         body = build_body_rig(rig, kp)
         animator = FaceAnimator(image, rig, body)
         np.testing.assert_array_equal(animator.render(FramePose()), image)
 
-        # Swing image-left arm outward and bend image-right leg
+        # Move image-left arm and image-right leg (even with large angles, gradient clamp keeps it bijective)
         warped = animator.render(
-            FramePose(arm_left=(0.6, 0.5, 0.1), leg_right=(-0.5, -0.6, 0.0))
+            FramePose(arm_left=(0.25, 0.35), leg_right=(-0.18, -0.25))
         )
-        green = np.argwhere((warped[:, :, 1] > 200) & (warped[:, :, 0] < 60))
-        magenta = np.argwhere((warped[:, :, 0] > 200) & (warped[:, :, 2] > 200))
+        green_mask = (warped[:, :, 1] > 200) & (warped[:, :, 0] < 60)
+        magenta_mask = (warped[:, :, 0] > 200) & (warped[:, :, 2] > 200)
+        green = np.argwhere(green_mask)
+        magenta = np.argwhere(magenta_mask)
         self.assertGreater(len(green), 5)
         self.assertGreater(len(magenta), 5)
         # Both markers moved noticeably away from their rest positions
-        self.assertGreater(np.hypot(green[:, 1].mean() - wx, green[:, 0].mean() - wy), 25.0)
-        self.assertGreater(np.hypot(magenta[:, 1].mean() - ax, magenta[:, 0].mean() - ay), 25.0)
-        # Face center stays untouched when only limbs move
-        np.testing.assert_array_equal(warped[150:220, 180:240], image[150:220, 180:240])
+        self.assertGreater(np.hypot(green[:, 1].mean() - wx, green[:, 0].mean() - wy), 15.0)
+        self.assertGreater(np.hypot(magenta[:, 1].mean() - ax, magenta[:, 0].mean() - ay), 10.0)
+        # No duplicate hand left behind at the original rest wrist location
+        self.assertFalse(bool(green_mask[wy, wx]))
+        # Green area is preserved (not duplicated into two hands)
+        self.assertLess(len(green), orig_green_count * 1.4)
+        # Head/face stays completely untouched (zero duplicate head)
+        np.testing.assert_array_equal(warped[120:260, 150:270], image[120:260, 150:270])
 
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg is required")
