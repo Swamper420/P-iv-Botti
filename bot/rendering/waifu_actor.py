@@ -57,10 +57,29 @@ POSES: dict[str, PoseTarget] = {
         follow_cursor=False,
     ),
     "startled": PoseTarget(far=(26.0, 140.0, "open"), expression="surprised", lean=-3.0, tilt=-4.0),
+    "backflip": PoseTarget(far=(14.0, 166.0, "peace"), near=(-18.0, -28.0, "open"), expression="joy", tilt=-3.0),
+    "cartwheel": PoseTarget(far=(168.0, 174.0, "open"), near=(-168.0, -174.0, "open"), expression="joy"),
+    "handstand": PoseTarget(far=(172.0, 176.0, "open"), near=(-172.0, -176.0, "open"), expression="joy"),
+    "twirl": PoseTarget(far=(24.0, 158.0, "open"), near=(-28.0, -148.0, "open"), expression="joy", tilt=-2.0),
 }
 
 _HOP_POSES = {"happy": 17.0, "startled": 9.0}
+_ACRO_POSES = frozenset({"backflip", "cartwheel", "handstand", "twirl"})
 _HOP_CROUCH_S, _HOP_AIR_S, _HOP_LAND_S = 0.13, 0.36, 0.16
+
+
+@dataclass(frozen=True)
+class _AcroFrame:
+    """Instantaneous acrobatic overrides produced by ``WaifuActor._step_acro``."""
+
+    lift: float = 0.0
+    stretch: float = 1.0
+    body_rot: float = 0.0
+    turn_override: float | None = None
+    arms: tuple[tuple[float, float, str], tuple[float, float, str]] | None = None
+    legs: tuple[FootPose, FootPose] | None = None
+    skirt_flare: float = 0.0
+    landing_impulse: float = 0.0
 
 
 def pose_target(name: str) -> PoseTarget:
@@ -149,6 +168,11 @@ class WaifuActor:
         self._look_y = _Spring(0.0, 16.0, 1.0)
         self._hair = _Spring(0.0, 9.0, 0.32)
         self._skirt = _Spring(0.0, 11.0, 0.42)
+        self._skirt_flare = _Spring(0.0, 12.0, 0.34)
+        self._bust_y = _Spring(0.0, 15.5, 0.20)
+        self._bust_y_r = _Spring(0.0, 14.2, 0.21)
+        self._bust_x = _Spring(0.0, 12.5, 0.24)
+        self._thigh_jiggle = _Spring(0.0, 16.0, 0.25)
         self._drop = 0.6
         self._effort = 0.0
         self._eyes = t.eyes
@@ -158,7 +182,14 @@ class WaifuActor:
         self._talk_left = 0.0
         self._hop_t: float | None = None
         self._hop_height = 0.0
+        self._acro_kind: str | None = None
+        self._acro_t: float = 0.0
+        self._acro_landed: bool = False
+        self._acro_base_dir: float = 1.0
         self._last_lift = 0.0
+        self._last_pelvis_y = 0.6
+        self._last_pelvis_vel = 0.0
+        self._last_turn = self.turn
         direction = self._direction()
         self.feet = [_Foot(self.x + off * self.unit * direction) for off in (-9.0, 9.0)]
         self.rig = static_rig_pose(pose, facing=facing)
@@ -175,9 +206,15 @@ class WaifuActor:
             abs(self.speed) > 4.0
             or abs(self.turn) < 1.0
             or self._hop_t is not None
+            or self._acro_kind is not None
             or self._blink_t is not None
             or self._talk_left > 0.0
             or self.pose_name == "wave"
+            or abs(self._bust_y.velocity) > 3.0
+            or abs(self._bust_y.value) > 0.35
+            or abs(self._bust_y_r.velocity) > 3.0
+            or abs(self._bust_y_r.value) > 0.35
+            or abs(self._thigh_jiggle.velocity) > 2.5
             or any(f.swing is not None for f in self.feet)
             or any(abs(s.velocity) > 25.0 for arm in self._arms for s in arm)
         )
@@ -199,7 +236,13 @@ class WaifuActor:
         self.x = float(x)
         if pose != self.pose_name:
             self.pose_name = pose
-            if pose in _HOP_POSES:
+            if pose in _ACRO_POSES:
+                self._acro_kind = pose
+                self._acro_t = 0.0
+                self._acro_landed = False
+                self._acro_base_dir = self._direction()
+                self._hop_t = None
+            elif pose in _HOP_POSES:
                 self._hop_t, self._hop_height = 0.0, _HOP_POSES[pose]
         if speech != self._speech:
             self._speech = speech
@@ -207,17 +250,28 @@ class WaifuActor:
                 self._talk_left = _clamp(0.06 * len(speech), 0.35, 1.3)
 
         self._step_turn(facing, dt)
-        self._step_feet(dt)
-        lift, stretch = self._step_hop(dt)
+        foot_landed = self._step_feet(dt)
+        acro = self._step_acro(dt)
+        if acro is not None:
+            lift, stretch = acro.lift, acro.stretch
+            body_rot = acro.body_rot
+            effective_turn = acro.turn_override if acro.turn_override is not None else self.turn
+        else:
+            lift, stretch = self._step_hop(dt)
+            body_rot = 0.0
+            effective_turn = self.turn
         target = pose_target(pose)
         far_foot, near_foot, drop = self._legs(lift)
-        self._step_arms(target, far_foot, near_foot, dt)
+        if acro is not None and acro.legs is not None:
+            far_foot, near_foot = acro.legs
+        self._step_arms(target, far_foot, near_foot, dt, acro_arms=acro.arms if acro is not None else None)
 
         u_speed = abs(self.speed) / self.unit
         forward = -self.speed / self.unit * self._direction()  # + when moving where she faces
         self._effort += (min(1.0, u_speed / 350.0) - self._effort) * min(1.0, dt * 1.2)
         breath_hz = 0.27 + 0.45 * self._effort
         self._phase += 2.0 * math.pi * breath_hz * dt
+        breath = 0.5 - 0.5 * math.cos(self._phase)
         sway = math.sin(self.time * 1.1 + 0.7)
 
         walk_lean = _clamp(forward * 0.014, -5.0, 7.0)
@@ -230,13 +284,50 @@ class WaifuActor:
         tilt = self._tilt.step(tilt_target, dt)
         nod = self._nod.step(nod_target, dt)
 
-        # Cloth and hair lag behind horizontal speed, its changes and vertical bounce
+        # Cloth, hair, and jiggle springs driven by horizontal/vertical acceleration & impacts
         accel = (self.speed - previous_speed) / dt / self.unit * -self._direction()
         bounce = (lift - self._last_lift) / dt
         self._last_lift = lift
+
+        pelvis_y = drop - lift
+        pelvis_vel = (pelvis_y - self._last_pelvis_y) / dt
+        pelvis_acc = (pelvis_vel - self._last_pelvis_vel) / dt
+        self._last_pelvis_y = pelvis_y
+        self._last_pelvis_vel = pelvis_vel
+
+        turn_vel = (effective_turn - self._last_turn) / dt
+        self._last_turn = effective_turn
+
+        # Inject crisp impact impulses on footsteps and acrobatic landings
+        if foot_landed:
+            self._bust_y.velocity += 28.0
+            self._bust_y_r.velocity += 24.0
+            self._bust_x.velocity += 10.0 * (1.0 if int(self.time * 4.0) % 2 == 0 else -1.0)
+            self._thigh_jiggle.velocity += 14.0
+        if acro is not None and acro.landing_impulse > 0.0:
+            imp = acro.landing_impulse
+            self._bust_y.velocity += 92.0 * imp
+            self._bust_y_r.velocity += 86.0 * imp
+            self._bust_x.velocity += 22.0 * imp
+            self._thigh_jiggle.velocity += 48.0 * imp
+            self._skirt_flare.velocity += 2.6 * imp
+            self._hair.velocity += 34.0 * imp
+
         drag = _clamp(forward * 0.020, -8.0, 8.0) + _clamp(accel * 0.0006, -3.0, 3.0)
         hair = self._hair.step(drag - _clamp(bounce * 0.03, -4.0, 4.0) + 0.5 * sway, dt)
-        skirt = self._skirt.step(drag * 0.6, dt)
+        skirt = self._skirt.step(drag * 0.65, dt)
+        flare_target = (acro.skirt_flare if acro is not None else 0.0) + _clamp(-bounce * 0.0018, -0.06, 0.14)
+        skirt_flare = self._skirt_flare.step(flare_target, dt)
+
+        # Inertia pulls breasts/thighs opposite to pelvis acceleration (+ breathing lift)
+        bust_y_target = _clamp(-pelvis_acc * 0.0052 - bounce * 0.015 - breath * 0.75, -6.5, 6.5)
+        bust_y_r_target = _clamp(-pelvis_acc * 0.0054 - bounce * 0.015 - breath * 0.75 + 0.25 * sway, -6.5, 6.5)
+        bust_x_target = _clamp(-accel * 0.0018 - turn_vel * 0.55 + 0.45 * sway, -4.0, 4.0)
+        thigh_target = _clamp(-pelvis_acc * 0.0026 + (1.0 - stretch) * 14.0, -3.0, 3.0)
+        bust_y = self._bust_y.step(bust_y_target, dt)
+        bust_y_r = self._bust_y_r.step(bust_y_r_target, dt)
+        bust_x = self._bust_x.step(bust_x_target, dt)
+        thigh_jiggle = self._thigh_jiggle.step(thigh_target, dt)
 
         look_x, look_y = self._gaze(target, look_at, dt)
         self.rig = RigPose(
@@ -244,20 +335,26 @@ class WaifuActor:
             near_arm=ArmPose(self._arms[1][0].value, self._arms[1][1].value, self._hands[1]),
             far_foot=far_foot,
             near_foot=near_foot,
-            body_drop=drop - lift,
+            body_drop=pelvis_y,
             lean=lean,
             head_tilt=tilt,
             head_drop=nod,
             look_x=look_x,
             look_y=look_y,
-            breath=0.5 - 0.5 * math.cos(self._phase),
+            breath=breath,
             hair=_clamp(hair, -10.0, 10.0),
             skirt=_clamp(skirt, -6.0, 6.0),
             eyes=self._step_eyes(target, dt),
             mouth=self._step_mouth(dt),
             expression=target.expression,
-            turn=self.turn,
+            turn=effective_turn,
             stretch=stretch,
+            body_rot=body_rot,
+            bust_x=_clamp(bust_x, -4.5, 4.5),
+            bust_y=_clamp(bust_y, -7.2, 7.2),
+            bust_y_r=_clamp(bust_y_r, -7.2, 7.2),
+            thigh_jiggle=_clamp(thigh_jiggle, -3.4, 3.4),
+            skirt_flare=_clamp(skirt_flare, -0.10, 0.32),
         )
         return self.rig
 
@@ -271,14 +368,14 @@ class WaifuActor:
         rate = dt / 0.11
         self.turn += _clamp(goal - self.turn, -rate, rate)
 
-    def _step_feet(self, dt: float) -> None:
+    def _step_feet(self, dt: float) -> bool:
         v = self.speed
         v_units = abs(v) / self.unit
         moving = v_units > 12.0
         spread = 3.0 if moving else 9.0
         direction = self._direction()
         homes = [self.x + off * self.unit * direction for off in (-spread, spread)]
-        airborne = self._hop_t is not None
+        airborne = self._hop_t is not None or self._acro_kind is not None
 
         if not airborne and all(f.swing is None for f in self.feet):
             if moving:
@@ -292,6 +389,7 @@ class WaifuActor:
                 foot.swing, foot.start_x = 0.0, foot.x
                 foot.duration = _clamp(0.31 - v_units * 0.00033, 0.155, 0.30)
 
+        landed = False
         for foot, home in zip(self.feet, homes):
             if foot.swing is None:
                 continue
@@ -302,6 +400,198 @@ class WaifuActor:
             foot.x = foot.start_x + (landing - foot.start_x) * e
             if foot.swing >= 1.0:
                 foot.swing = None
+                landed = True
+        return landed
+
+    def _step_acro(self, dt: float) -> _AcroFrame | None:
+        """Advance an active acrobatic maneuver (backflip, cartwheel, handstand, twirl)."""
+        kind = self._acro_kind
+        if kind is None:
+            return None
+        self._acro_t += dt
+        t = self._acro_t
+
+        # Keep world-space feet synced under her while airborne so landing has no snap
+        direction = self._direction()
+        for foot, off in zip(self.feet, (-9.0, 9.0)):
+            foot.x = self.x + off * self.unit * direction
+            foot.swing = None
+
+        if kind == "backflip":
+            crouch_s, air_s, land_s = 0.14, 0.52, 0.22
+            if t < crouch_s:
+                u = t / crouch_s
+                return _AcroFrame(
+                    stretch=1.0 - 0.11 * math.sin(u * math.pi / 2.0),
+                    arms=((-24.0, -32.0, "open"), (-20.0, -28.0, "open")),
+                )
+            t -= crouch_s
+            if t < air_s:
+                u = t / air_s
+                lift = 74.0 * 4.0 * u * (1.0 - u)
+                e_rot = u * u * (3.0 - 2.0 * u)
+                tuck = math.sin(u * math.pi)
+                return _AcroFrame(
+                    lift=lift,
+                    stretch=1.0 + 0.05 * abs(1.0 - 2.0 * u),
+                    body_rot=-360.0 * e_rot,
+                    arms=(
+                        (26.0 + 110.0 * tuck, 58.0 + 96.0 * tuck, "open"),
+                        (-22.0 - 95.0 * tuck, -38.0 - 85.0 * tuck, "open"),
+                    ),
+                    legs=(
+                        FootPose(x=-10.0, lift=lift + 36.0 * tuck, pitch=-28.0 * tuck),
+                        FootPose(x=10.0, lift=lift + 32.0 * tuck, pitch=-28.0 * tuck),
+                    ),
+                    skirt_flare=0.25 * tuck,
+                )
+            t -= air_s
+            if t < land_s:
+                u = t / land_s
+                imp = 0.0
+                if not self._acro_landed:
+                    self._acro_landed = True
+                    imp = 1.0
+                return _AcroFrame(
+                    stretch=1.0 - 0.10 * math.sin(u * math.pi),
+                    skirt_flare=0.16 * (1.0 - u),
+                    landing_impulse=imp,
+                )
+            self._acro_kind = None
+            return None
+
+        if kind == "cartwheel":
+            lunge_s, spin_s, land_s = 0.10, 0.46, 0.12
+            if t < lunge_s:
+                u = t / lunge_s
+                return _AcroFrame(
+                    stretch=1.0 - 0.06 * math.sin(u * math.pi / 2.0),
+                    arms=((120.0 * u, 130.0 * u, "open"), (-110.0 * u, -120.0 * u, "open")),
+                )
+            t -= lunge_s
+            if t < spin_s:
+                u = t / spin_s
+                split = math.sin(u * math.pi)
+                lift = 36.0 * split
+                return _AcroFrame(
+                    lift=lift,
+                    stretch=1.0 + 0.03 * split,
+                    body_rot=360.0 * u,
+                    arms=((168.0, 174.0, "open"), (-164.0, -170.0, "open")),
+                    legs=(
+                        FootPose(x=-8.0 - 38.0 * split, lift=lift + 14.0 * split, pitch=-20.0 * split),
+                        FootPose(x=8.0 + 38.0 * split, lift=lift + 14.0 * split, pitch=20.0 * split),
+                    ),
+                    skirt_flare=0.22 * split,
+                )
+            t -= spin_s
+            if t < land_s:
+                u = t / land_s
+                imp = 0.0
+                if not self._acro_landed:
+                    self._acro_landed = True
+                    imp = 0.85
+                return _AcroFrame(
+                    stretch=1.0 - 0.08 * math.sin(u * math.pi),
+                    skirt_flare=0.12 * (1.0 - u),
+                    landing_impulse=imp,
+                )
+            self._acro_kind = None
+            return None
+
+        if kind == "handstand":
+            up_s, hold_s, down_s = 0.28, 0.56, 0.28
+            arms_up = ((170.0, 176.0, "open"), (-170.0, -176.0, "open"))
+            if t < up_s:
+                u = t / up_s
+                e = u * u * (3.0 - 2.0 * u)
+                lift = 16.0 * math.sin(u * math.pi) + 12.0 * e
+                return _AcroFrame(
+                    lift=lift,
+                    body_rot=180.0 * e,
+                    arms=arms_up,
+                    legs=(
+                        FootPose(x=-10.0, lift=lift, pitch=-16.0 * e),
+                        FootPose(x=10.0, lift=lift, pitch=-16.0 * e),
+                    ),
+                    skirt_flare=0.26 * e,
+                )
+            t -= up_s
+            if t < hold_s:
+                u = t / hold_s
+                kick = math.sin(u * 3.0 * math.pi)
+                return _AcroFrame(
+                    lift=12.0,
+                    body_rot=180.0 + 4.5 * math.sin(u * 2.0 * math.pi),
+                    arms=arms_up,
+                    legs=(
+                        FootPose(x=-10.0 + 22.0 * kick, lift=12.0 + 18.0 * max(0.0, kick), pitch=-18.0),
+                        FootPose(x=10.0 - 22.0 * kick, lift=12.0 + 18.0 * max(0.0, -kick), pitch=-18.0),
+                    ),
+                    skirt_flare=0.26 + 0.04 * math.sin(u * 4.0 * math.pi),
+                )
+            t -= hold_s
+            if t < down_s:
+                u = t / down_s
+                e = u * u * (3.0 - 2.0 * u)
+                lift = 16.0 * math.sin(u * math.pi) + 12.0 * (1.0 - e)
+                imp = 0.0
+                if u >= 0.85 and not self._acro_landed:
+                    self._acro_landed = True
+                    imp = 0.75
+                return _AcroFrame(
+                    lift=lift,
+                    body_rot=180.0 * (1.0 - e),
+                    arms=arms_up if u < 0.7 else None,
+                    legs=(
+                        FootPose(x=-10.0, lift=lift, pitch=-14.0 * (1.0 - e)),
+                        FootPose(x=10.0, lift=lift, pitch=-14.0 * (1.0 - e)),
+                    ),
+                    skirt_flare=0.26 * (1.0 - e),
+                    landing_impulse=imp,
+                )
+            self._acro_kind = None
+            return None
+
+        if kind == "twirl":
+            crouch_s, air_s, land_s = 0.11, 0.46, 0.15
+            if t < crouch_s:
+                u = t / crouch_s
+                return _AcroFrame(stretch=1.0 - 0.08 * math.sin(u * math.pi / 2.0))
+            t -= crouch_s
+            if t < air_s:
+                u = t / air_s
+                lift = 54.0 * 4.0 * u * (1.0 - u)
+                s = math.sin(u * math.pi)
+                turn_val = self._acro_base_dir * math.cos(u * 2.0 * math.pi)
+                return _AcroFrame(
+                    lift=lift,
+                    stretch=1.0 + 0.04 * abs(1.0 - 2.0 * u),
+                    turn_override=turn_val,
+                    arms=((32.0, 152.0, "open"), (-34.0, -148.0, "open")),
+                    legs=(
+                        FootPose(x=-14.0, lift=lift + 14.0 * s, pitch=-26.0 * s),
+                        FootPose(x=12.0, lift=lift + 6.0 * s, pitch=-22.0 * s),
+                    ),
+                    skirt_flare=0.28 * s,
+                )
+            t -= air_s
+            if t < land_s:
+                u = t / land_s
+                imp = 0.0
+                if not self._acro_landed:
+                    self._acro_landed = True
+                    imp = 0.85
+                return _AcroFrame(
+                    stretch=1.0 - 0.08 * math.sin(u * math.pi),
+                    skirt_flare=0.14 * (1.0 - u),
+                    landing_impulse=imp,
+                )
+            self._acro_kind = None
+            return None
+
+        self._acro_kind = None
+        return None
 
     def _step_hop(self, dt: float) -> tuple[float, float]:
         """Anticipation crouch, ballistic arc, soft landing. Returns (lift, stretch)."""
@@ -353,7 +643,15 @@ class WaifuActor:
                 pose.pitch = -14.0
         return poses[0], poses[1], self._drop
 
-    def _step_arms(self, target: PoseTarget, far_foot: FootPose, near_foot: FootPose, dt: float) -> None:
+    def _step_arms(
+        self,
+        target: PoseTarget,
+        far_foot: FootPose,
+        near_foot: FootPose,
+        dt: float,
+        *,
+        acro_arms: tuple[tuple[float, float, str], tuple[float, float, str]] | None = None,
+    ) -> None:
         walk = _clamp(abs(self.speed) / self.unit / 70.0, 0.0, 1.0)
         bend = _clamp(abs(self.speed) / self.unit * 0.05, 0.0, 22.0)
         swing = (far_foot.x - near_foot.x) * 0.36  # + when the near foot leads
@@ -362,25 +660,27 @@ class WaifuActor:
             (_clamp(9.0 + swing, -5.0, 26.0), _clamp(14.0 + swing * 1.3 + bend, 2.0, 60.0)),
             (_clamp(-9.0 - swing, -28.0, 8.0), _clamp(-4.0 - swing * 1.1 + bend, -26.0, 34.0)),
         )
-        for idx, rest in enumerate((target.far, target.near)):
+        rest_pair = acro_arms if acro_arms is not None else (target.far, target.near)
+        for idx, rest in enumerate(rest_pair):
             upper, fore, hand = rest
-            if idx == 0 and self.pose_name == "wave":
-                fore += 17.0 * math.sin(self.time * 13.0)
-            elif idx == 0 and self.pose_name == "work":
-                fore += 2.5 * math.sin(self.time * 9.0)
-            if self.pose_name == "sleep":
-                walk = 0.0
-            upper += (walk_angles[idx][0] - upper) * walk
-            fore += (walk_angles[idx][1] - fore) * walk
-            if walk > 0.5:
-                hand = "relaxed" if idx == 0 else "open"
+            if acro_arms is None:
+                if idx == 0 and self.pose_name == "wave":
+                    fore += 17.0 * math.sin(self.time * 13.0)
+                elif idx == 0 and self.pose_name == "work":
+                    fore += 2.5 * math.sin(self.time * 9.0)
+                if self.pose_name == "sleep":
+                    walk = 0.0
+                upper += (walk_angles[idx][0] - upper) * walk
+                fore += (walk_angles[idx][1] - fore) * walk
+                if walk > 0.5:
+                    hand = "relaxed" if idx == 0 else "open"
             spring_u, spring_f = self._arms[idx]
-            rate = 26.0 if walk > 0.5 else 14.0
+            rate = 32.0 if acro_arms is not None else (26.0 if walk > 0.5 else 14.0)
             spring_u.omega, spring_f.omega = rate, rate
             spring_u.step(upper, dt)
             spring_f.step(fore, dt)
             # Swap the hand drawing mid-swing, where the motion hides it
-            if hand != self._hands[idx] and abs(spring_f.value - fore) < 62.0:
+            if hand != self._hands[idx] and (acro_arms is not None or abs(spring_f.value - fore) < 62.0):
                 self._hands[idx] = hand
 
     def _gaze(self, target: PoseTarget, look_at: tuple[int, int] | None, dt: float) -> tuple[float, float]:

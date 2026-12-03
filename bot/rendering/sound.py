@@ -745,8 +745,32 @@ def extract_sound_events(
         if not kf.scrollbar_pressed and prev is not None and prev.scrollbar_pressed:
             events.append(SoundEvent(time_s=t, kind="mouse_up", pan=pan_cur, gain=0.13))
 
+        # --- Waifu acrobatic moves (backflip, cartwheel, handstand, twirl) ---
+        if (
+            prev is not None
+            and kf.waifu_pose in ("backflip", "cartwheel", "handstand", "twirl")
+            and prev.waifu_pose != kf.waifu_pose
+        ):
+            acro_voices = {
+                "backflip": ("waifu_kyaa", 0.66),
+                "cartwheel": ("waifu_ehehe", 0.56),
+                "handstand": ("waifu_hai", 0.96),
+                "twirl": ("waifu_nyaa", 0.57),
+            }
+            v_kind, land_dt = acro_voices[kf.waifu_pose]
+            w_pan = _screen_x_to_pan((cur_wx, 0), screen_w) if cur_wx is not None else 0.25
+            events.append(SoundEvent(time_s=t + 0.08, kind="mouse_move", pan=w_pan, gain=0.14, duration_s=0.16))
+            if kf.waifu_pose in ("backflip", "twirl"):
+                events.append(SoundEvent(time_s=t + 0.12, kind="xp_tada", pan=0.0, gain=0.22))
+            if _emit_waifu(t + 0.05, v_kind, gain=0.98, min_gap=0.35):
+                emitted_waifu = True
+            if t + land_dt < total_duration_s - 0.05:
+                events.append(
+                    SoundEvent(time_s=t + land_dt, kind="scroll_tick", pan=w_pan, gain=0.11, pitch=0.72)
+                )
+
         # --- Waifu finale celebration ---
-        if prev is not None and kf.waifu_pose == "happy" and prev.waifu_pose != "happy":
+        elif prev is not None and kf.waifu_pose == "happy" and prev.waifu_pose != "happy":
             events.append(SoundEvent(time_s=t, kind="xp_tada", pan=0.0, gain=0.26))
             if _emit_waifu(t + 0.04, "waifu_kyaa", gain=1.00, min_gap=0.30):
                 emitted_waifu = True

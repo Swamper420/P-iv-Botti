@@ -11,7 +11,7 @@ All rig coordinates are pixels of ``walk.png`` (she faces left, +y is down).
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import functools
 import math
 from pathlib import Path
@@ -99,6 +99,12 @@ class RigPose:
     expression: str = "smile"
     turn: float = 1.0  # +1 faces left, -1 faces right, in between = turning
     stretch: float = 1.0  # squash & stretch around her feet
+    body_rot: float = 0.0  # whole-body rotation in degrees (+ = forward/CCW, - = backflip/CW)
+    bust_x: float = 0.0  # localized breast jiggle horizontal offset in rig px
+    bust_y: float = 0.0  # far breast vertical jiggle offset in rig px (+ = down)
+    bust_y_r: float | None = None  # near breast vertical jiggle offset (defaults to bust_y)
+    thigh_jiggle: float = 0.0  # soft thigh fullness/sway oscillation on impact
+    skirt_flare: float = 0.0  # skirt hem flare/lift (-0.12 .. 0.30) during jumps & flips
 
 
 def _smooth(edge0: float, edge1: float, value: np.ndarray) -> np.ndarray:
@@ -371,16 +377,33 @@ def _source_grid(pose: RigPose, gx: np.ndarray, gy: np.ndarray) -> tuple[np.ndar
     # Hair tips lag behind the head
     tips = _smooth(28.0, 44.0, np.abs(x - 76.0)) * _smooth(48.0, 98.0, y) * _smooth(116.0, 100.0, y)
     x = x - pose.hair * tips
-    # Skirt: knee length, with a hem that trails the hips
+    # Dual-lobe breast jiggle warp (far breast ~(56.5, 122), near breast ~(78.5, 122.5))
+    by_l = pose.bust_y
+    by_r = pose.bust_y if pose.bust_y_r is None else pose.bust_y_r
+    chest_mask = _smooth(98.0, 108.0, y) * _smooth(149.0, 138.0, y)
+    lobe_l = np.exp(-(((x - 56.5) / 13.5) ** 2 + ((y - 122.0) / 12.5) ** 2)) * chest_mask
+    lobe_r = np.exp(-(((x - 78.5) / 15.5) ** 2 + ((y - 122.5) / 13.5) ** 2)) * chest_mask
+    # Soft rounded bust fullness + lively independent vertical/horizontal bounce
+    x = x + 1.6 * lobe_l - 1.4 * lobe_r - pose.bust_x * (lobe_l + lobe_r)
+    y = y - (by_l * lobe_l + by_r * lobe_r)
+    # Subtle squash-and-stretch volume preservation on strong vertical bounce
+    if abs(by_l) > 0.2 or abs(by_r) > 0.2:
+        x = x - (x - 56.5) * (by_l * 0.022) * lobe_l - (x - 78.5) * (by_r * 0.022) * lobe_r
+    # Skirt: natural mini-skirt length, with hem trail & dynamic jump/flip flare
     below = np.maximum(0.0, y - WAIST_Y)
+    flare = pose.skirt_flare
+    if abs(flare) > 1e-3:
+        u_below = np.clip(below / 58.0, 0.0, 1.4)
+        x = CENTER_X + (x - CENTER_X) / (1.0 + flare * 0.55 * u_below)
     x = x - pose.skirt * (below / 72.0) ** 1.4 * (below > 0)
-    y = np.where(below > 0, WAIST_Y + below / SKIRT_STRETCH, y)
+    eff_stretch = max(0.72, SKIRT_STRETCH * (1.0 - flare * 0.25))
+    y = np.where(below > 0, WAIST_Y + below / eff_stretch, y)
     return x, y
 
 
 # Quad mesh over the part of the canvas her head, torso and skirt can reach
-_GRID_X = np.linspace(-22.0, 182.0, 13)
-_GRID_Y = np.linspace(-24.0, 252.0, 18)
+_GRID_X = np.linspace(-22.0, 182.0, 17)
+_GRID_Y = np.linspace(-24.0, 252.0, 22)
 _ART_BOX = (0.0, float(-ART_TOP), 160.0, 212.0)
 _SLEEVE_BOX = (94.0, 84.0, 127.0, 133.0)
 
@@ -491,7 +514,7 @@ def _segment_back_normal(a: Point, b: Point) -> Point:
 
 
 def _thick_leg_chains(
-    hip: Point, knee: Point, ankle: Point
+    hip: Point, knee: Point, ankle: Point, thigh_jiggle: float = 0.0
 ) -> tuple[list[tuple[Point, float]], list[tuple[Point, float]], tuple[Point, Point]]:
     """Build smooth full-leg and knee-high-sock chains with plush anime thighs and sculpted calves."""
     t_nx, t_ny = _segment_back_normal(hip, knee)
@@ -505,12 +528,18 @@ def _thick_leg_chains(
         p = _lerp_pt(knee, ankle, t)
         return (p[0] + s_nx * back_bulge, p[1] + s_ny * back_bulge)
 
-    # Smoothly sampled plush thigh profile (hip -> pre-knee)
+    # Smoothly sampled plush thigh profile (hip -> pre-knee) with soft jiggle wobble
     full: list[tuple[Point, float]] = []
     for t in (0.00, 0.14, 0.28, 0.42, 0.56, 0.68, 0.78):
         # Smooth bell fullness peaking in the upper-mid thigh, tapering cleanly into the knee
-        bulge = 2.6 * math.sin(math.pi * min(1.0, t / 0.85))
-        width = 35.0 + 4.5 * math.sin(math.pi * (t / 0.72) ** 0.8) - 14.5 * (t / 0.78) ** 2.1
+        j_bell = math.sin(math.pi * min(1.0, t / 0.80))
+        bulge = 2.6 * math.sin(math.pi * min(1.0, t / 0.85)) + thigh_jiggle * 0.65 * j_bell
+        width = (
+            35.0
+            + 4.5 * math.sin(math.pi * (t / 0.72) ** 0.8)
+            - 14.5 * (t / 0.78) ** 2.1
+            + thigh_jiggle * 1.15 * j_bell
+        )
         full.append((thigh_pt(t, bulge), width))
 
     # Smooth rounded knee bend
@@ -551,7 +580,7 @@ def _draw_leg(pen: _Pen, pose: RigPose, idx: int) -> None:
     foot = pose.near_foot if idx else pose.far_foot
     hip = (HIPS[idx][0], HIPS[idx][1] + pose.body_drop)
     knee, ankle = solve_leg(hip, (CENTER_X + foot.x, GROUND_Y - ANKLE_H - foot.lift))
-    full_chain, sock_chain, cuff_line = _thick_leg_chains(hip, knee, ankle)
+    full_chain, sock_chain, cuff_line = _thick_leg_chains(hip, knee, ankle, pose.thigh_jiggle)
 
     # Outer dark ink silhouette for the entire leg
     pen.tapered(full_chain, _INK, grow=1.35)
@@ -640,6 +669,19 @@ def _composite(dest: Image.Image, src: Image.Image, pos: tuple[int, int]) -> Non
 _SUPERSAMPLE = 2.0
 
 
+def _draw_bust_shading(pen: _Pen, pose: RigPose) -> None:
+    """Subtle cel-shaded blouse under-bust shadow that moves with the dual-lobe breast springs."""
+    by_l = pose.bust_y
+    by_r = pose.bust_y if pose.bust_y_r is None else pose.bust_y_r
+    shadow_col = (166, 188, 224, 135)
+    w = max(2, int(round(2.4 * pen.scale)))
+    # Two gentle curved under-bust blouse folds moving with each breast's spring offset
+    for cx, cy, hw, by in ((57.5, 130.5, 9.0, by_l), (78.5, 131.5, 10.5, by_r)):
+        p_c = _forward(pose, cx + pose.bust_x * 0.85, cy + by * 0.85)
+        pts = [pen.px(pt) for pt in _arc(p_c[0], p_c[1], hw, -3.2 - by * 0.18, n=8)]
+        pen.draw.line(pts, fill=shadow_col, width=w, joint="curve")
+
+
 def draw_rig(pose: RigPose, height: int) -> tuple[Image.Image, Point]:
     """Draw her ``height`` px tall. Returns (RGBA image, foot anchor px inside that image)."""
     out_scale = height / BODY_HEIGHT
@@ -649,28 +691,68 @@ def draw_rig(pose: RigPose, height: int) -> tuple[Image.Image, Point]:
         int(math.ceil((CANVAS_Y1 - CANVAS_Y0) * out_scale)),
     )
     size = (int(out_size[0] * _SUPERSAMPLE), int(out_size[1] * _SUPERSAMPLE))
+
+    # Keep high airborne jumps centered in the canvas so her head never clips the top edge
+    air_shift = max(0.0, -pose.body_drop - 16.0)
+    if air_shift > 0.0:
+        local_pose = replace(
+            pose,
+            body_drop=pose.body_drop + air_shift,
+            far_foot=replace(pose.far_foot, lift=pose.far_foot.lift - air_shift),
+            near_foot=replace(pose.near_foot, lift=pose.near_foot.lift - air_shift),
+        )
+    else:
+        local_pose = pose
+
     canvas = Image.new("RGBA", size, _INK[:3] + (0,))
     pen = _Pen(canvas, scale)
-    key = (round(scale, 4), pose.expression, int(round(pose.eyes * 4)), int(round(pose.mouth * 4)))
+    key = (round(scale, 4), local_pose.expression, int(round(local_pose.eyes * 4)), int(round(local_pose.mouth * 4)))
 
-    body_mesh, sleeve_mesh = _build_mesh(pose, scale)
+    body_mesh, sleeve_mesh = _build_mesh(local_pose, scale)
 
-    _draw_arm(canvas, pen, pose, 0)
-    _draw_leg(pen, pose, 0)
-    _draw_leg(pen, pose, 1)
+    _draw_arm(canvas, pen, local_pose, 0)
+    _draw_leg(pen, local_pose, 0)
+    _draw_leg(pen, local_pose, 1)
     canvas.alpha_composite(_warp(_body_texture(*key), body_mesh, size))
     pen.draw = ImageDraw.Draw(canvas)
-    _draw_arm(canvas, pen, pose, 1)
+    _draw_bust_shading(pen, local_pose)
+    _draw_arm(canvas, pen, local_pose, 1)
     canvas.alpha_composite(_warp(_sleeve_texture(key[0]), sleeve_mesh, size))
 
+    ax_s = (CENTER_X - CANVAS_X0) * scale
+    ay_s = (GROUND_Y - CANVAS_Y0) * scale
+
+    # Whole-body acrobatic rotation around her center of mass (zero clipping via expand=True)
+    rot_deg = local_pose.body_rot % 360.0
+    if rot_deg > 180.0:
+        rot_deg -= 360.0
+    if abs(rot_deg) > 0.05:
+        com_x = ax_s
+        com_y = (168.0 + local_pose.body_drop - CANVAS_Y0) * scale
+        old_w, old_h = canvas.size
+        canvas = canvas.rotate(rot_deg, resample=Image.Resampling.BICUBIC, expand=True)
+        rad = math.radians(rot_deg)
+        dx, dy = com_x - old_w / 2.0, com_y - old_h / 2.0
+        com_rot_x = canvas.width / 2.0 + dx * math.cos(rad) + dy * math.sin(rad)
+        com_rot_y = canvas.height / 2.0 - dx * math.sin(rad) + dy * math.cos(rad)
+        ax_s = com_rot_x
+        ay_s = com_rot_y + (ay_s - com_y)
+        out_size = (
+            max(2, int(round(canvas.width / _SUPERSAMPLE))),
+            max(2, int(round(canvas.height / _SUPERSAMPLE))),
+        )
+
     # Turning squashes her horizontally through a narrower profile; stretch keeps her feet planted
-    squash = 0.58 + 0.42 * min(1.0, abs(pose.turn))
+    squash = 0.58 + 0.42 * min(1.0, abs(local_pose.turn))
     w = max(2, int(round(out_size[0] * squash)))
-    h = max(2, int(round(out_size[1] * pose.stretch)))
-    img = canvas.resize((w, h), Image.Resampling.BOX if squash == 1.0 and pose.stretch == 1.0 else Image.Resampling.LANCZOS)
-    ax = (CENTER_X - CANVAS_X0) * out_scale * squash
-    ay = (GROUND_Y - CANVAS_Y0) * out_scale * pose.stretch
-    if pose.turn < 0:
+    h = max(2, int(round(out_size[1] * local_pose.stretch)))
+    img = canvas.resize(
+        (w, h),
+        Image.Resampling.BOX if squash == 1.0 and local_pose.stretch == 1.0 and abs(rot_deg) <= 0.05 else Image.Resampling.LANCZOS,
+    )
+    ax = (ax_s / _SUPERSAMPLE) * squash
+    ay = (ay_s / _SUPERSAMPLE + air_shift * out_scale) * local_pose.stretch
+    if local_pose.turn < 0:
         img = img.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
         ax = w - ax
     return img, (ax, ay)

@@ -208,6 +208,23 @@ def _lerp_rect(
     )
 
 
+_ACRO_TRICKS: tuple[tuple[str, str, int], ...] = (
+    ("backflip", "Kyaa~ Voltti!", 940),
+    ("twirl", "Ehehe~ Pyörähdys!", 780),
+    ("handstand", "Katso~ Käsilläseisonta!", 1160),
+)
+
+
+def _acro_seed(scene: DesktopScene, desktop_state: DesktopState | None) -> int:
+    if desktop_state is not None:
+        return int(desktop_state.action_counter)
+    return sum(ord(ch) for ch in (scene.app_id or "app"))
+
+
+def _pick_acro_trick(scene: DesktopScene, desktop_state: DesktopState | None) -> tuple[str, str, int]:
+    return _ACRO_TRICKS[_acro_seed(scene, desktop_state) % len(_ACRO_TRICKS)]
+
+
 def _add_waifu_walk(
     frames: list[_Keyframe],
     scene: DesktopScene,
@@ -222,6 +239,7 @@ def _add_waifu_walk(
     end_kind: str = "arrow",
     waifu_speech: str | None = None,
     tick_offset: int = 0,
+    acro_cartwheel: bool = False,
     **desktop: object,
 ) -> None:
     """Walk her to ``wx1`` at a natural pace, moving the cursor as she arrives."""
@@ -234,9 +252,17 @@ def _add_waifu_walk(
     path += [float(wx1)] * max(0, glide - len(path))
     total = len(path)
     travel_facing = "right" if wx1 > wx0 else "left"
+    cartwheel_span: tuple[int, int] | None = None
+    if acro_cartwheel and smooth_video and scene.show_waifu and abs(wx1 - wx0) >= 165 and total >= 22:
+        cw_len = 17
+        cw_start = max(3, (total - cw_len) // 2)
+        cartwheel_span = (cw_start, cw_start + cw_len)
     for i, wx in enumerate(path, start=1):
         arrived = abs(wx - wx1) < 5.0
         tick = tick_offset + i
+        in_cw = cartwheel_span is not None and cartwheel_span[0] <= i < cartwheel_span[1] and not arrived
+        pose = "cartwheel" if in_cw else (end_pose if arrived else "walk")
+        speech = "Wiii~ Kärrynpyörä!" if in_cw else waifu_speech
         frames.append(
             _Keyframe(
                 duration_ms=step_ms,
@@ -245,8 +271,8 @@ def _add_waifu_walk(
                 net_rx=(tick % 12 < 8),
                 net_tx=(tick % 8 < 4),
                 cmd_cursor_on=(tick % 24 < 12),
-                waifu_pose=end_pose if arrived else "walk",
-                waifu_speech=waifu_speech,
+                waifu_pose=pose,
+                waifu_speech=speech,
                 waifu_x=int(round(wx)),
                 waifu_facing=end_facing if arrived else travel_facing,
                 **desktop,
@@ -446,7 +472,7 @@ def _add_program_launch_intro(
             )
         )
 
-    # 4. Window pops open! Waifu walks back to her presentation spot on the right
+    # 4. Window pops open! Waifu walks (or cartwheels!) back to her presentation spot on the right
     _add_waifu_walk(
         frames,
         scene,
@@ -458,6 +484,7 @@ def _add_program_launch_intro(
         end_pose="idle",
         waifu_speech="Katsotaan!",
         tick_offset=30,
+        acro_cartwheel=(_acro_seed(scene, desktop_state) % 2 == 0),
         scroll_y=0,
     )
 
@@ -766,6 +793,7 @@ def _build_storyboard(
             stop_pt = _scrollbar_thumb_center(scene, target_y)
             hold_ms = 2300 if s == num_stops else 1800
             is_last = s == num_stops
+            trick_pose, trick_speech, _ = _pick_acro_trick(scene, desktop_state)
             frames.append(
                 _Keyframe(
                     duration_ms=hold_ms // 2,
@@ -776,8 +804,8 @@ def _build_storyboard(
                     net_rx=True,
                     net_tx=False,
                     cmd_cursor_on=True,
-                    waifu_pose="happy" if is_last else "point",
-                    waifu_speech="Valmis! UwU~" if is_last else "OwO Katso!",
+                    waifu_pose=trick_pose if is_last else "point",
+                    waifu_speech=trick_speech if is_last else "OwO Katso!",
                 )
             )
             frames.append(
@@ -856,10 +884,12 @@ def _build_storyboard(
             (650, False, False, False, "idle", "Kokeile uudestaan!"),
         )
     else:
+        trick_pose, trick_speech, trick_ms = _pick_acro_trick(scene, desktop_state)
         idle_states = (
             (650, True, True, True, "point", "Nyaa~ Ole hyvä!"),
             (650, False, True, False, "ara", "Ara~ Katsohan~"),
             (650, True, False, True, "shy", "Mmh~ UwU..."),
+            (trick_ms, False, True, True, trick_pose, trick_speech),
             (650, False, False, False, "happy", "Valmis! UwU~"),
         )
     for dur, rx, tx, cmd_on, w_pose, w_speech in idle_states:

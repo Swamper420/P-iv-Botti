@@ -86,6 +86,56 @@ class WaifuActorTests(unittest.TestCase):
         self.assertGreater(xs[0], scene.screen_w, "walks in from outside on a fresh desktop")
         self.assertLess(max(abs(b - a) for a, b in zip(xs, xs[1:])), 18)
 
+    def test_acrobatic_moves_rotate_airborne_and_land_cleanly(self) -> None:
+        # Backflip: full backward 360° rotation, high airborne arc, clean upright settle
+        actor = _actor()
+        actor.step(x=700, facing="left", pose="idle")
+        bf_rigs = [actor.step(x=700, facing="left", pose="backflip") for _ in range(28)]
+        self.assertLessEqual(min(r.body_rot for r in bf_rigs), -300.0)
+        self.assertGreater(max(min(r.far_foot.lift, r.near_foot.lift) for r in bf_rigs), 55.0)
+        self.assertEqual(bf_rigs[-1].body_rot, 0.0)
+        self.assertEqual(min(bf_rigs[-1].far_foot.lift, bf_rigs[-1].near_foot.lift), 0.0)
+
+        # Cartwheel: full forward 360° rotation and clean landing
+        actor = _actor()
+        actor.step(x=700, facing="left", pose="idle")
+        cw_rigs = [actor.step(x=700 - i * 4.0, facing="left", pose="cartwheel") for i in range(22)]
+        self.assertGreaterEqual(max(r.body_rot for r in cw_rigs), 300.0)
+        self.assertEqual(cw_rigs[-1].body_rot, 0.0)
+
+        # Handstand: inverts to ~180° and returns upright
+        actor = _actor()
+        actor.step(x=700, facing="left", pose="idle")
+        hs_rigs = [actor.step(x=700, facing="left", pose="handstand") for _ in range(32)]
+        self.assertGreaterEqual(max(r.body_rot for r in hs_rigs), 175.0)
+        self.assertEqual(hs_rigs[-1].body_rot, 0.0)
+
+        # Twirl: spins horizontally through opposite facing and back while airborne
+        actor = _actor()
+        actor.step(x=700, facing="left", pose="idle")
+        tw_rigs = [actor.step(x=700, facing="left", pose="twirl") for _ in range(24)]
+        self.assertLess(min(r.turn for r in tw_rigs), -0.7)
+        self.assertGreater(tw_rigs[-1].turn, 0.9)
+
+    def test_jiggle_physics_oscillate_on_landing_and_affect_rendered_pixels(self) -> None:
+        actor = _actor()
+        actor.step(x=700, facing="left", pose="idle")
+        rigs = [actor.step(x=700, facing="left", pose="backflip") for _ in range(36)]
+        # Landing triggers noticeable underdamped oscillation in both chest and thighs
+        post_landing = rigs[15:]
+        self.assertGreater(max(r.bust_y for r in post_landing), 2.5)
+        self.assertLess(min(r.bust_y for r in post_landing), -1.0)
+        self.assertIsNotNone(post_landing[0].bust_y_r)
+        self.assertGreater(max(r.bust_y_r or 0.0 for r in post_landing), 2.5)
+        self.assertGreater(max(r.thigh_jiggle for r in post_landing), 1.2)
+        self.assertGreater(max(r.skirt_flare for r in rigs), 0.15)
+        # Jiggle and rotation visually change rendered pixels
+        neutral = draw_rig(RigPose(), 160)[0].tobytes()
+        jiggled = draw_rig(RigPose(bust_y=5.0, thigh_jiggle=2.8, skirt_flare=0.18), 160)[0].tobytes()
+        flipped = draw_rig(RigPose(body_rot=-150.0, body_drop=-50.0), 160)[0]
+        self.assertNotEqual(neutral, jiggled)
+        self.assertIsNotNone(flipped.getchannel("A").getbbox())
+
 
 if __name__ == "__main__":
     unittest.main()
