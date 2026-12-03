@@ -29,7 +29,7 @@ When extending this project:
   - `naama.py` + `naama_logic.py` (YOLO masks + InsightFace 3D landmarks; folds each face along its own `MirrorAxis`, YOLO pose as fallback)
   - `niilo.py` + `niilo_logic.py`
   - `paranna.py` + `paranna_logic.py`
-  - `puhekuva.py` + `puhekuva_logic.py` (`x puhuu: <teksti>` on/answering a picture: TTS speech + lip-synced face warp MP4; loudness drives the jaw, spectral centroid rounds/spreads the lips, painted teeth/tongue, blinks, brow lifts, head sway; voice-only fallback without a face)
+  - `puhekuva.py` + `puhekuva_logic.py` (`x puhuu: <teksti>` on/answering a picture: TTS speech + lip-synced face warp MP4; loudness drives the jaw, spectral centroid rounds/spreads the lips, painted teeth/tongue, blinks, brow lifts, head sway; body breathing with pre-phrase inhale behind a 0.36 s lead-in, emphasis shoulder lifts, question shrug + head tilt, upper-body sway and lean-in as precomputed displacement fields from a YOLO pose `BodyRig` or one estimated from the face; voice-only fallback without a face)
   - `mine.py` + `mine_logic.py`
   - `meme.py` + `meme_logic.py`
   - `mumble.py` + `mumble_logic.py`
@@ -70,7 +70,7 @@ When extending this project:
 - Type protocols live in `bot/protocols.py` (`CommandModule`, `TaskModule`).
 - JSON storage abstraction lives in `bot/storage.py` (`load_json_data`, `save_json_data`).
 - Message handlers use `filters.Regex` (avoid broad text filters that can block later handlers).
-- Runtime configuration is provided by `BotConfig` in `bot/config.py` with domain sub-configs (`WeatherConfig`, `Cs2RssConfig`, `NaamaConfig` with `face_*` landmark settings (empty `face_model_name` disables them), `OllamaConfig`, `EyesConfig`, `TwitchConfig`, `ParannaConfig`, `TtsConfig`, `TelkkariConfig`, `SttConfig`, `ReminderConfig`, `TiivistaConfig` with `vision_*`/`direct_prompt`, `MemeConfig` with `vision_*`, `direct_prompt`, caption word/char caps (`max_top_words`/`max_bottom_words`, `max_top_chars`/`max_bottom_chars`) and render fit tuning (`min_font_size`, `max_caption_fraction`), `CraftyConfig`, `MumbleConfig`, `RenderingConfig`, `MaratonConfig`, `NiiloConfig`, `PuhekuvaConfig` with face model, fps, output size, max duration, `mouth_scale` and ffmpeg encode settings).
+- Runtime configuration is provided by `BotConfig` in `bot/config.py` with domain sub-configs (`WeatherConfig`, `Cs2RssConfig`, `NaamaConfig` with `face_*` landmark settings (empty `face_model_name` disables them), `OllamaConfig`, `EyesConfig`, `TwitchConfig`, `ParannaConfig`, `TtsConfig`, `TelkkariConfig`, `SttConfig`, `ReminderConfig`, `TiivistaConfig` with `vision_*`/`direct_prompt`, `MemeConfig` with `vision_*`, `direct_prompt`, caption word/char caps (`max_top_words`/`max_bottom_words`, `max_top_chars`/`max_bottom_chars`) and render fit tuning (`min_font_size`, `max_caption_fraction`), `CraftyConfig`, `MumbleConfig`, `RenderingConfig`, `MaratonConfig`, `NiiloConfig`, `PuhekuvaConfig` with face model, pose model (`pose_model_name`, empty estimates the body from the face; `pose_confidence_threshold`), fps, output size, max duration, `mouth_scale`, `body_scale` and ffmpeg encode settings).
 
 - Active chat persistence is handled in `bot/active_chats.py` under `storage/active_chat_ids.json`.
 - Targeted tests: `python -m unittest tests.test_weather_logic` (replace module with the area you changed).

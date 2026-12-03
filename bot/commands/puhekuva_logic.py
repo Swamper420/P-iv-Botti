@@ -6,6 +6,11 @@ spread (i, e, s). Blinks, eyebrow lifts on stressed syllables and a slight head 
 keep the face alive. Every movement is a backward warp in the face's own coordinate
 frame (built from InsightFace's 68 landmarks), so tilted heads open their mouths
 along their own chin direction.
+
+The body moves too: the chest breathes (with an intake of breath before each
+phrase), a shoulder lifts on some stressed words, both shoulders shrug at the end
+of a question, and the upper body sways and leans in on emphasis. Shoulders and
+hips come from a YOLO pose skeleton, or are estimated from the face without one.
 """
 
 from __future__ import annotations
@@ -34,6 +39,8 @@ _ANALYSIS_SAMPLE_RATE = 16_000
 _MOUTH_LEAD_SECONDS = 0.04
 # Closed-mouth frames after the speech, so the video does not end mid-word
 _TAIL_SECONDS = 0.4
+# A moving body first draws breath: the speech starts this much into the video
+_LEAD_IN_SECONDS = 0.36
 _SPECTRUM_BAND_HZ = (150.0, 4000.0)
 # Loudness range (dB below the loudest syllables) mapped onto the mouth opening
 _DYNAMIC_RANGE_DB = 32.0
@@ -59,6 +66,35 @@ _HEAD_FADE = (1.05, 1.65)
 _BLINK_SHAPE = ((0.0, 0.0), (0.05, 1.0), (0.09, 1.0), (0.18, 0.0))
 _BLINK_INTERVAL_SECONDS = (2.2, 5.0)
 _FIRST_BLINK_SECONDS = (0.5, 1.5)
+
+# Body movements, in shoulder widths
+_BREATH_LIFT = 0.012
+_BREATH_EXPAND = 0.012
+_SHRUG_LIFT = 0.07
+_EMPHASIS_SHRUG = 0.35
+_BODY_SWAY_DEGREES = 0.9
+_LEAN_SCALE = 0.018
+_QUESTION_TILT_DEGREES = 3.0
+_IDLE_BREATH_SECONDS = 4.2
+_INHALE_SECONDS = 0.45
+_EXHALE_SECONDS = 1.8
+_PHRASE_PAUSE_SECONDS = 0.3
+_SHRUG_SPACING_SECONDS = 2.5
+_SHRUG_SHAPE = ((0.0, 0.0), (0.25, 1.0), (0.55, 1.0), (0.95, 0.0))
+_EMPHASIS_SHRUG_SHAPE = ((0.0, 0.0), (0.15, 1.0), (0.6, 0.0))
+# Body geometry estimated from the face, in face lengths
+_EST_NECK_BELOW_CHIN = 0.6
+_EST_SHOULDER_WIDTH = 2.6
+_EST_HIPS_BELOW_NECK = 2.3
+# Body fields are smooth, so they are computed on a coarse grid of this many pixels
+_FIELD_STEP = 4
+
+# COCO pose keypoints
+_COCO_FACE = (0, 1, 2)
+_COCO_SHOULDERS = (5, 6)
+_COCO_HIPS = (11, 12)
+_POSE_MODEL_CACHE: dict[str, Any] = {}
+_POSE_LOCK = threading.Lock()
 
 # Face detection retries: (quarter turns, padding) until any face is found
 _DETECTION_ATTEMPTS = ((0, 0.0), (0, 0.25), (1, 0.25), (3, 0.25), (2, 0.25))
@@ -98,11 +134,24 @@ class FramePose:
     blink: float = 0.0  # 0 = open .. 1 = closed
     angle: float = 0.0  # head sway, radians
     nod: float = 0.0  # head drop along the face axis, pixels
+    breath: float = 0.0  # chest rise: 1 = full breath in
+    shrug_left: float = 0.0  # image-left shoulder lift, 1 = full shrug
+    shrug_right: float = 0.0
+    body_sway: float = 0.0  # upper body rotation about the hips, radians
+    lean: float = 0.0  # upper body growth towards the viewer, 1 = full lean
+
+    @property
+    def moves_body(self) -> bool:
+        return any(abs(value) > 1e-4 for value in (
+            self.breath, self.shrug_left, self.shrug_right, self.body_sway, self.lean
+        ))
 
     def key(self) -> tuple[float, ...]:
         return tuple(round(value, 2) for value in (
             self.jaw, self.lip_lift, self.pucker * 100, self.brow,
             self.blink * 100, math.degrees(self.angle) * 20, self.nod,
+            self.breath * 100, self.shrug_left * 100, self.shrug_right * 100,
+            math.degrees(self.body_sway) * 20, self.lean * 100,
         ))
 
 
@@ -133,6 +182,7 @@ class FaceRig:
     eyes: tuple[_EyeRig, ...]
     head_center: np.ndarray
     pivot: np.ndarray
+    chin: np.ndarray
     interior_rgb: np.ndarray
     teeth_rgb: np.ndarray
     tongue_rgb: np.ndarray
@@ -247,16 +297,106 @@ def _blink_curve(count: int, fps: int, rng: np.random.Generator) -> np.ndarray:
     return blink
 
 
+def speech_cues(text: str) -> tuple[bool, bool]:
+    """(is a question, is an exclamation) of the spoken text."""
+    stripped = text.strip().rstrip(".…\"'”» ")
+    return stripped.endswith("?"), "!" in text
+
+
+def _phrase_starts(openness: np.ndarray, fps: int) -> list[int]:
+    """Frames where speech starts after a pause (or at the very beginning)."""
+    pause = max(1, int(round(_PHRASE_PAUSE_SECONDS * fps)))
+    starts, silent = [], pause
+    for index, voiced in enumerate(openness > 0.2):
+        if voiced:
+            if silent >= pause:
+                starts.append(index)
+            silent = 0
+        else:
+            silent += 1
+    return starts
+
+
+def _shape(times: np.ndarray, start: float, shape: tuple[tuple[float, float], ...]) -> np.ndarray:
+    shape_t, shape_v = zip(*shape)
+    return np.interp(times - start, shape_t, shape_v, left=0.0, right=0.0)
+
+
+def _body_curves(
+    openness: np.ndarray,
+    emphasis: np.ndarray,
+    activity: np.ndarray,
+    speech_frames: int,
+    fps: int,
+    rng: np.random.Generator,
+    *,
+    question: bool,
+    exclaim: bool,
+) -> dict[str, np.ndarray]:
+    count = len(openness)
+    times = np.arange(count) / fps
+    phases = rng.uniform(0.0, 2.0 * math.pi, 3)
+
+    # Lungs fill just before each phrase and empty while it is spoken
+    breath = np.zeros(count)
+    for start in _phrase_starts(openness[:speech_frames], fps):
+        tau = times - start / fps
+        inhale = _smoothstep(tau, -_INHALE_SECONDS, 0.0)
+        breath = np.maximum(breath, inhale * np.exp(-np.clip(tau, 0.0, None) / _EXHALE_SECONDS))
+    idle = 0.5 * np.sin(2 * math.pi * times / _IDLE_BREATH_SECONDS + phases[0])
+    breath = breath + idle * (1.0 - np.clip(activity * 3.0, 0.0, 1.0))
+
+    # Now and then one shoulder rises with a stressed word
+    shrugs = [np.zeros(count), np.zeros(count)]
+    last = -math.inf
+    for i in range(1, count - 1):
+        peak = emphasis[i] > 0.75 and emphasis[i] >= emphasis[i - 1] and emphasis[i] >= emphasis[i + 1]
+        if peak and times[i] - last >= _SHRUG_SPACING_SECONDS and rng.random() < 0.5:
+            side = int(rng.integers(2))
+            shrugs[side] = np.maximum(
+                shrugs[side], _EMPHASIS_SHRUG * _shape(times, times[i], _EMPHASIS_SHRUG_SHAPE)
+            )
+            last = times[i]
+
+    # A question ends in a shrug of both shoulders and a tilted head
+    tilt = np.zeros(count)
+    if question:
+        voiced = np.nonzero(openness[:speech_frames] > 0.2)[0]
+        end = (voiced[-1] if len(voiced) else speech_frames - 1) / fps
+        shrug = _shape(times, end, _SHRUG_SHAPE)
+        shrugs = [np.maximum(shrugs[0], shrug), np.maximum(shrugs[1], shrug)]
+        tilt = np.radians(_QUESTION_TILT_DEGREES) * rng.choice((-1.0, 1.0)) * shrug
+
+    sway = 0.6 * np.sin(2 * math.pi * 0.11 * times + phases[1]) + 0.4 * np.sin(
+        2 * math.pi * 0.29 * times + phases[2]
+    )
+    body_sway = np.radians(_BODY_SWAY_DEGREES) * sway * (0.4 + 0.6 * np.clip(activity * 2, 0, 1))
+    lean = _follow(emphasis, attack=0.15, release=0.08, fps=fps) * (1.0 if exclaim else 0.5)
+    lean = np.clip(lean, 0.0, 1.0)
+
+    return {
+        "breath": breath, "shrug_left": shrugs[0], "shrug_right": shrugs[1],
+        "body_sway": body_sway, "lean": lean, "tilt": tilt,
+    }
+
+
 def plan_poses(
     track: SpeechTrack,
     face_length: float,
     fps: int,
     *,
     mouth_scale: float = 1.0,
+    body_scale: float = 1.0,
+    question: bool = False,
+    exclaim: bool = False,
     tail_seconds: float = _TAIL_SECONDS,
     seed: int = 0,
 ) -> list[FramePose]:
-    """Face pose of every video frame: the speech plus a closed-mouth tail."""
+    """Pose of every video frame: the speech plus a tail where the mouth closes."""
+    speech_frames = len(track.openness)
+    if question and body_scale > 0:
+        # Room for the closing shrug
+        tail_seconds = max(tail_seconds, _SHRUG_SHAPE[-1][0] + 0.1)
     tail = int(round(tail_seconds * fps))
     openness = np.concatenate([track.openness, np.zeros(tail)])
     rounding = np.concatenate([track.rounding, np.zeros(tail)])
@@ -285,11 +425,27 @@ def plan_poses(
     brow = emphasis * _BROW_LIFT * face_length
     nod = emphasis * _NOD * face_length
 
+    zeros = np.zeros(count)
+    body = dict.fromkeys(("breath", "shrug_left", "shrug_right", "body_sway", "lean", "tilt"), zeros)
+    if body_scale > 0:
+        # A separate stream keeps the face moving the same with or without the body
+        body_rng = np.random.default_rng(seed + 1)
+        body = {
+            name: curve * body_scale
+            for name, curve in _body_curves(
+                openness, emphasis, activity, speech_frames, fps, body_rng,
+                question=question, exclaim=exclaim,
+            ).items()
+        }
+    angle = angle + body["tilt"]
+
     return [
         FramePose(
             jaw=float(jaw[i]), lip_lift=float(lip_lift[i]), pucker=float(pucker[i]),
             brow=float(brow[i]), blink=float(blink[i]), angle=float(angle[i]),
-            nod=float(nod[i]),
+            nod=float(nod[i]), breath=float(body["breath"][i]),
+            shrug_left=float(body["shrug_left"][i]), shrug_right=float(body["shrug_right"][i]),
+            body_sway=float(body["body_sway"][i]), lean=float(body["lean"][i]),
         )
         for i in range(count)
     ]
@@ -395,6 +551,7 @@ def build_face_rig(landmarks: np.ndarray, image_rgb: np.ndarray) -> FaceRig | No
         eyes=tuple(eyes),
         head_center=head_center,
         pivot=pivot,
+        chin=points[_CHIN].copy(),
         interior_rgb=np.clip(lips * np.array([0.42, 0.22, 0.22]) + [18, 4, 6], 0, 255),
         teeth_rgb=teeth_level * np.array([1.0, 0.97, 0.9]),
         tongue_rgb=np.clip(lips * np.array([0.85, 0.5, 0.5]) + [30, 6, 8], 0, 255),
@@ -422,20 +579,108 @@ def find_main_face(analyzer: Any, image_rgb: np.ndarray) -> FaceDetection | None
     return None
 
 
+# --- Body rig -----------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class BodyRig:
+    """Upper body geometry: the shoulder line and the hips it sways about."""
+
+    neck: np.ndarray  # middle of the shoulder line
+    down: np.ndarray  # along the spine
+    right: np.ndarray  # along the shoulder line, image-left to image-right
+    shoulders: tuple[np.ndarray, np.ndarray]  # image-left, image-right
+    width: float  # shoulder width
+    pivot: np.ndarray  # hips
+    from_pose: bool
+
+
+def get_pose_model(model_name: str) -> Any:
+    with _POSE_LOCK:
+        if model_name not in _POSE_MODEL_CACHE:
+            from ultralytics import YOLO
+
+            _POSE_MODEL_CACHE[model_name] = YOLO(model_name)
+        return _POSE_MODEL_CACHE[model_name]
+
+
+def find_body_keypoints(
+    model: Any, image_rgb: np.ndarray, rig: FaceRig, confidence: float
+) -> np.ndarray | None:
+    """COCO keypoints (17, 3) of the skeleton whose head is the rigged face."""
+    with _POSE_LOCK:
+        results = model.predict(
+            source=np.ascontiguousarray(image_rgb[:, :, ::-1]),
+            task="pose",
+            conf=confidence,
+            device="cpu",
+            verbose=False,
+        )
+    if not results or getattr(results[0], "keypoints", None) is None:
+        return None
+    people = np.asarray(results[0].keypoints.data.cpu().numpy(), dtype=np.float64)
+    if people.ndim != 3 or people.shape[1] < 17 or people.shape[2] < 3:
+        return None
+    best, best_distance = None, 0.8 * rig.length
+    for person in people:
+        face = person[list(_COCO_FACE)]
+        face = face[face[:, 2] >= confidence]
+        if len(face) == 0:
+            continue
+        distance = float(np.linalg.norm(face[:, :2].mean(axis=0) - rig.head_center))
+        if distance < best_distance:
+            best, best_distance = person, distance
+    return best
+
+
+def build_body_rig(
+    rig: FaceRig, keypoints: np.ndarray | None = None, confidence: float = 0.25
+) -> BodyRig:
+    """Body from the pose skeleton when its shoulders are believable, else from the face."""
+    length = rig.length
+    if keypoints is not None and np.all(keypoints[list(_COCO_SHOULDERS), 2] >= confidence):
+        a, b = keypoints[list(_COCO_SHOULDERS), :2]
+        if (b - a) @ rig.right < 0:
+            a, b = b, a
+        width = float(np.linalg.norm(b - a))
+        right = _unit(b - a)
+        neck = (a + b) / 2
+        below_chin = float((neck - rig.chin) @ rig.down)
+        if right is not None and 0.5 * length <= width <= 6 * length and (
+            -0.2 * length <= below_chin <= 2.0 * length
+        ):
+            down = np.array([-right[1], right[0]])
+            if np.all(keypoints[list(_COCO_HIPS), 2] >= confidence):
+                pivot = keypoints[list(_COCO_HIPS), :2].mean(axis=0)
+            else:
+                pivot = neck + 0.9 * width * down
+            return BodyRig(neck, down, right, (a, b), width, pivot, True)
+
+    neck = rig.chin + _EST_NECK_BELOW_CHIN * length * rig.down
+    width = _EST_SHOULDER_WIDTH * length
+    shoulders = (neck - width / 2 * rig.right, neck + width / 2 * rig.right)
+    pivot = neck + _EST_HIPS_BELOW_NECK * length * rig.down
+    return BodyRig(neck, rig.down, rig.right, shoulders, width, pivot, False)
+
+
 # --- Frame rendering ----------------------------------------------------------------
 
 
 class FaceAnimator:
-    """Renders posed frames of one face by warping only the region around the head."""
+    """Renders posed frames: body fields over the whole photo, face warps around the head."""
 
-    def __init__(self, image_rgb: np.ndarray, rig: FaceRig) -> None:
+    def __init__(
+        self, image_rgb: np.ndarray, rig: FaceRig, body: BodyRig | None = None
+    ) -> None:
         import cv2
 
         self._cv2 = cv2
         self.image = np.ascontiguousarray(image_rgb)
         self.rig = rig
+        self.body = body
         height, width = image_rgb.shape[:2]
-        reach = _HEAD_FADE[1] * rig.length + 2
+        # Margin for the head riding on the moving body
+        reach = (_HEAD_FADE[1] + (0.4 if body is not None else 0.0)) * rig.length + 2
         cx, cy = rig.head_center
         self.x0, self.x1 = max(0, int(cx - reach)), min(width, int(math.ceil(cx + reach)) + 1)
         self.y0, self.y1 = max(0, int(cy - reach)), min(height, int(math.ceil(cy + reach)) + 1)
@@ -444,10 +689,91 @@ class FaceAnimator:
         self._ys = ys.astype(np.float64)
         dist = np.hypot(self._xs - cx, self._ys - cy) / rig.length
         self._head_weight = 1.0 - _smoothstep(dist, *_HEAD_FADE)
+        self._fields: dict[str, np.ndarray] = {}
+        if body is not None:
+            grid_y, grid_x = np.mgrid[0:height, 0:width].astype(np.float32)
+            self._grid = (grid_x, grid_y)
+            self._fields = self._body_fields(body, height, width)
+
+    def _body_fields(self, body: BodyRig, height: int, width: int) -> dict[str, np.ndarray]:
+        """Displacement (H, W, 2) of each body movement at unit strength."""
+        step = _FIELD_STEP
+        rows, cols = height // step + 2, width // step + 2
+        ys, xs = np.mgrid[0:rows, 0:cols].astype(np.float64) * step
+        rel_x, rel_y = xs - body.neck[0], ys - body.neck[1]
+        t = rel_x * body.down[0] + rel_y * body.down[1]
+        u = rel_x * body.right[0] + rel_y * body.right[1]
+        w, length = body.width, self.rig.length
+
+        head_dist = np.hypot(xs - self.rig.head_center[0], ys - self.rig.head_center[1]) / length
+        head = 1.0 - _smoothstep(head_dist, *_HEAD_FADE)
+        pivot_t = float((body.pivot - body.neck) @ body.down)
+        torso = (
+            (1.0 - _smoothstep(np.abs(u), 0.62 * w, 1.0 * w))
+            * _smoothstep(t, -0.5 * length, 0.0)
+            * (1.0 - _smoothstep(t, pivot_t, pivot_t + 0.5 * w))
+        )
+        person = np.maximum(head, torso)
+
+        def along(amount: np.ndarray, across: np.ndarray | float = 0.0) -> np.ndarray:
+            dx = amount * body.down[0] + across * body.right[0]
+            dy = amount * body.down[1] + across * body.right[1]
+            return np.stack([dx, dy], axis=2)
+
+        chest = (
+            _smoothstep(t, -0.4 * length, 0.05 * w)
+            * (1.0 - _smoothstep(t, 0.45 * w, 1.4 * w))
+            * (1.0 - _smoothstep(np.abs(u), 0.7 * w, 1.05 * w))
+        )
+        fields = {"breath": along(-_BREATH_LIFT * w * chest, _BREATH_EXPAND * u * chest)}
+        for name, shoulder in zip(("shrug_left", "shrug_right"), body.shoulders):
+            st = float((shoulder - body.neck) @ body.down)
+            su = float((shoulder - body.neck) @ body.right)
+            lift = (
+                _smoothstep(t, st - min(0.3 * w, 0.45 * length), st)
+                * (1.0 - _smoothstep(t, st + 0.3 * w, st + 0.9 * w))
+                * (1.0 - _smoothstep(np.abs(u - su), 0.2 * w, 0.5 * w))
+            )
+            fields[name] = along(-_SHRUG_LIFT * w * lift)
+        # Per radian of rotation and per unit of growth about the hips
+        px, py = xs - body.pivot[0], ys - body.pivot[1]
+        fields["body_sway"] = np.stack([-py * person, px * person], axis=2)
+        fields["lean"] = np.stack([px, py], axis=2) * (_LEAN_SCALE * person)[..., None]
+
+        return {
+            name: self._cv2.resize(
+                field.astype(np.float32), (cols * step, rows * step),
+                interpolation=self._cv2.INTER_LINEAR,
+            )[:height, :width]
+            for name, field in fields.items()
+        }
+
+    def _body_map(self, pose: FramePose) -> tuple[np.ndarray, np.ndarray] | None:
+        if not self._fields or not pose.moves_body:
+            return None
+        shift = (
+            pose.breath * self._fields["breath"]
+            + pose.shrug_left * self._fields["shrug_left"]
+            + pose.shrug_right * self._fields["shrug_right"]
+            + pose.body_sway * self._fields["body_sway"]
+            + pose.lean * self._fields["lean"]
+        )
+        # Movements are small and smooth: the source sits one displacement back.
+        # remap() takes float32 maps only, whatever type the pose values have.
+        return (
+            (self._grid[0] - shift[..., 0]).astype(np.float32, copy=False),
+            (self._grid[1] - shift[..., 1]).astype(np.float32, copy=False),
+        )
 
     def render(self, pose: FramePose) -> np.ndarray:
         rig = self.rig
-        xs, ys = self._xs, self._ys
+        body_map = self._body_map(pose)
+        roi_slice = (slice(self.y0, self.y1), slice(self.x0, self.x1))
+        if body_map is None:
+            xs, ys = self._xs, self._ys
+        else:
+            xs = body_map[0][roi_slice].astype(np.float64)
+            ys = body_map[1][roi_slice].astype(np.float64)
 
         if pose.angle or pose.nod:
             # Undo the head sway: rotate about the neck, then move along the face axis
@@ -466,20 +792,28 @@ class FaceAnimator:
         if pose.blink > 0.01:
             for eye in rig.eyes:
                 s_src = self._undo_blink(s_src, d_src, eye, pose.blink)
-        map_x, map_y = rig.to_image(s_src, d_src)
+        roi_x, roi_y = rig.to_image(s_src, d_src)
 
-        roi = self._cv2.remap(
+        if body_map is None:
+            map_x, map_y = roi_x.astype(np.float32), roi_y.astype(np.float32)
+        else:
+            map_x, map_y = body_map
+            map_x[roi_slice] = roi_x
+            map_y[roi_slice] = roi_y
+        warped = self._cv2.remap(
             self.image,
-            map_x.astype(np.float32),
-            map_y.astype(np.float32),
+            map_x,
+            map_y,
             interpolation=self._cv2.INTER_LINEAR,
             borderMode=self._cv2.BORDER_REPLICATE,
         )
+        if body_map is None:
+            frame = self.image.copy()
+            frame[roi_slice] = warped
+        else:
+            frame = warped
         if mouth is not None:
-            roi = self._paint_mouth(roi, *mouth)
-
-        frame = self.image.copy()
-        frame[self.y0:self.y1, self.x0:self.x1] = roi
+            frame[roi_slice] = self._paint_mouth(frame[roi_slice], *mouth)
         return frame
 
     def _lens(self, d: np.ndarray, half_width: float, power: float = 0.6) -> np.ndarray:
@@ -672,6 +1006,7 @@ def _encode_video(
     crf: int,
     audio_bitrate: str,
     deadline: float,
+    audio_delay_seconds: float = 0.0,
 ) -> None:
     command = [
         ffmpeg_path, "-y", "-v", "error",
@@ -682,6 +1017,7 @@ def _encode_video(
         "-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf),
         "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", audio_bitrate,
+        "-af", f"adelay={audio_delay_seconds * 1000:.0f}:all=1",
         "-t", f"{duration_seconds:.3f}",
         "-movflags", "+faststart",
         str(output_path),
@@ -713,10 +1049,14 @@ def render_talking_face(
     audio_bytes: bytes,
     *,
     face_analyzer_loader: Callable[[], Any],
+    pose_model_loader: Callable[[], Any] | None = None,
+    pose_confidence: float = 0.25,
+    text: str = "",
     fps: int = 25,
     max_output_dimension: int = 720,
     max_duration_seconds: float = 60.0,
     mouth_scale: float = 1.0,
+    body_scale: float = 1.0,
     ffmpeg_path: str = "ffmpeg",
     video_crf: int = 23,
     audio_bitrate: str = "96k",
@@ -725,8 +1065,10 @@ def render_talking_face(
 ) -> TalkingFaceVideo | None:
     """Lip-synced MP4 of the photo's main face speaking the audio.
 
-    Returns None when the image cannot be read or has no face. Raises on audio or
-    encoding failures.
+    `text` (what is said) lets questions end in a shrug. Without `pose_model_loader`
+    (or a skeleton for the face) the body is estimated from the face; `body_scale` 0
+    keeps the body still. Returns None when the image cannot be read or has no face.
+    Raises on audio or encoding failures.
     """
     deadline = time.monotonic() + timeout_seconds
     image_rgb = _load_image(image_bytes, max_output_dimension)
@@ -736,6 +1078,17 @@ def render_talking_face(
     rig = build_face_rig(face.landmarks, image_rgb) if face is not None else None
     if rig is None:
         return None
+    body = None
+    if body_scale > 0:
+        keypoints = None
+        if pose_model_loader is not None:
+            try:
+                keypoints = find_body_keypoints(
+                    pose_model_loader(), image_rgb, rig, pose_confidence
+                )
+            except Exception:
+                LOGGER.exception("puhekuva: pose skeleton unavailable, estimating the body")
+        body = build_body_rig(rig, keypoints, pose_confidence)
 
     with tempfile.TemporaryDirectory(prefix="puhekuva_") as tmpdir:
         audio_path = Path(tmpdir) / "speech.audio"
@@ -747,12 +1100,19 @@ def render_talking_face(
         samples = samples[: int(max_duration_seconds * _ANALYSIS_SAMPLE_RATE)]
         if samples.size == 0:
             raise RuntimeError("speech audio is empty")
-        track = analyze_speech(samples, _ANALYSIS_SAMPLE_RATE, fps)
+        # Whole frames of silence before the speech, matched by delaying the audio
+        lead_in = round(_LEAD_IN_SECONDS * fps) / fps if body_scale > 0 else 0.0
+        silence = np.zeros(int(round(lead_in * _ANALYSIS_SAMPLE_RATE)))
+        track = analyze_speech(
+            np.concatenate([silence, samples]), _ANALYSIS_SAMPLE_RATE, fps
+        )
+        question, exclaim = speech_cues(text)
         poses = plan_poses(
-            track, rig.length, fps, mouth_scale=mouth_scale,
+            track, rig.length, fps, mouth_scale=mouth_scale, body_scale=body_scale,
+            question=question, exclaim=exclaim,
             seed=seed if seed is not None else len(samples),
         )
-        animator = FaceAnimator(image_rgb, rig)
+        animator = FaceAnimator(image_rgb, rig, body)
         height, width = image_rgb.shape[:2]
 
         def frames() -> Any:
@@ -779,5 +1139,6 @@ def render_talking_face(
             crf=video_crf,
             audio_bitrate=audio_bitrate,
             deadline=deadline,
+            audio_delay_seconds=lead_in,
         )
         return TalkingFaceVideo(output_path.read_bytes(), width, height, duration)

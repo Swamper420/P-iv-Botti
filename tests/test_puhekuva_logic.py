@@ -17,9 +17,12 @@ from bot.commands.puhekuva_logic import (
     FramePose,
     SpeechTrack,
     analyze_speech,
+    build_body_rig,
     build_face_rig,
+    find_body_keypoints,
     plan_poses,
     render_talking_face,
+    speech_cues,
 )
 
 _SR = 16_000
@@ -212,6 +215,145 @@ class FaceAnimatorTests(unittest.TestCase):
         self.assertLess(np.all(closed == (20, 60, 200), axis=2).sum(), iris * 0.3)
 
 
+class _FakeKeypoints:
+    def __init__(self, people: np.ndarray) -> None:
+        self._people = people
+
+    def cpu(self) -> "_FakeKeypoints":
+        return self
+
+    def numpy(self) -> np.ndarray:
+        return self._people
+
+
+class _FakePoseModel:
+    def __init__(self, *people: np.ndarray) -> None:
+        self.people = np.array(people)
+
+    def predict(self, **kwargs: object) -> list[SimpleNamespace]:
+        return [SimpleNamespace(keypoints=SimpleNamespace(data=_FakeKeypoints(self.people)))]
+
+
+def _skeleton(nose: tuple[float, float], shoulder_y: float, half_width: float) -> np.ndarray:
+    person = np.zeros((17, 3))
+    person[0:3] = (*nose, 0.9)
+    person[1, 0] -= 10
+    person[2, 0] += 10
+    person[5] = (nose[0] + half_width, shoulder_y, 0.9)  # subject's left: image right
+    person[6] = (nose[0] - half_width, shoulder_y, 0.9)
+    person[11] = (nose[0] + 30, shoulder_y + 150, 0.9)
+    person[12] = (nose[0] - 30, shoulder_y + 150, 0.9)
+    return person
+
+
+class BodyMotionTests(unittest.TestCase):
+    def test_speech_cues(self) -> None:
+        self.assertEqual(speech_cues("Mitä kuuluu?"), (True, False))
+        self.assertEqual(speech_cues('Onko näin?" '), (True, False))
+        self.assertEqual(speech_cues("Hei! Moi."), (False, True))
+        self.assertEqual(speech_cues("Kysyisinkö? En."), (False, False))
+
+    def test_breath_is_drawn_before_each_phrase(self) -> None:
+        openness = np.concatenate([np.zeros(10), np.ones(15), np.zeros(15), np.ones(15)])
+        zeros = np.zeros(len(openness))
+        poses = plan_poses(SpeechTrack(openness, zeros, zeros, 2.2), 100.0, _FPS, seed=1)
+        breath = np.array([p.breath for p in poses])
+        # Lungs fill up to the first word, empty while speaking, refill in the pause
+        self.assertGreater(breath[10], breath[0] + 0.5)
+        self.assertGreater(breath[10], breath[24])
+        self.assertGreater(breath[40], breath[30] + 0.3)
+
+    def test_question_ends_in_a_shrug_and_a_tilt(self) -> None:
+        openness = np.concatenate([np.ones(20), np.zeros(2)])
+        zeros = np.zeros(len(openness))
+        track = SpeechTrack(openness, zeros, zeros, 0.88)
+        plain = plan_poses(track, 100.0, _FPS, seed=2)
+        asked = plan_poses(track, 100.0, _FPS, question=True, seed=2)
+        self.assertGreater(len(asked), len(plain))
+        end = [p for p in asked[20:]]
+        self.assertEqual(max(p.shrug_left for p in end), 1.0)
+        self.assertEqual(max(p.shrug_right for p in end), 1.0)
+        self.assertLess(asked[-1].shrug_left, 0.1)
+        tilt = max(abs(a.angle - b.angle) for a, b in zip(asked[20:], plain[20:]))
+        self.assertGreater(math.degrees(tilt), 2.5)
+
+    def test_body_scale_zero_keeps_the_body_still_and_the_face_unchanged(self) -> None:
+        rng = np.random.default_rng(0)
+        track = SpeechTrack(rng.uniform(0, 1, 50), rng.uniform(-1, 1, 50), rng.uniform(0, 1, 50), 2.0)
+        still = plan_poses(track, 100.0, _FPS, body_scale=0.0, seed=5)
+        moving = plan_poses(track, 100.0, _FPS, seed=5)
+        self.assertFalse(any(p.moves_body for p in still))
+        self.assertTrue(any(p.moves_body for p in moving))
+        for a, b in zip(still, moving):
+            self.assertEqual((a.jaw, a.blink, a.angle, a.brow), (b.jaw, b.blink, b.angle, b.brow))
+
+    def test_body_is_estimated_below_the_face(self) -> None:
+        rig = build_face_rig(_landmarks((150, 170), roll=90.0), _face_image())
+        assert rig is not None
+        body = build_body_rig(rig)
+        self.assertFalse(body.from_pose)
+        np.testing.assert_allclose(body.down, rig.down, atol=1e-9)
+        self.assertGreater(float((body.neck - rig.chin) @ rig.down), 0.0)
+        self.assertAlmostEqual(body.width, 2.6 * rig.length)
+
+    def test_body_follows_the_matching_skeleton(self) -> None:
+        image = _face_image()
+        rig = build_face_rig(_landmarks((150, 170)), image)
+        assert rig is not None
+        stranger = _skeleton((40, 60), 120, 80)
+        owner = _skeleton((150, 200), 300, 110)
+        keypoints = find_body_keypoints(_FakePoseModel(stranger, owner), image, rig, 0.25)
+        assert keypoints is not None
+        np.testing.assert_array_equal(keypoints, owner)
+
+        body = build_body_rig(rig, keypoints)
+        self.assertTrue(body.from_pose)
+        np.testing.assert_allclose(body.neck, (150, 300))
+        np.testing.assert_allclose(body.right, (1, 0), atol=1e-9)
+        np.testing.assert_allclose(body.shoulders[0], (40, 300))
+        np.testing.assert_allclose(body.pivot, (150, 450))
+        self.assertAlmostEqual(body.width, 220.0)
+
+    def test_unbelievable_skeletons_are_ignored(self) -> None:
+        rig = build_face_rig(_landmarks((150, 170)), _face_image())
+        assert rig is not None
+        narrow = _skeleton((150, 200), 300, 10)
+        unsure = _skeleton((150, 200), 300, 110)
+        unsure[5, 2] = 0.1
+        above_the_chin = _skeleton((150, 200), 100, 110)
+        for keypoints in (narrow, unsure, above_the_chin):
+            self.assertFalse(build_body_rig(rig, keypoints).from_pose)
+        self.assertIsNone(find_body_keypoints(
+            _FakePoseModel(_skeleton((40, 60), 120, 80)), _face_image(), rig, 0.25
+        ))
+
+    def test_shrug_lifts_the_shoulder_and_leaves_the_background(self) -> None:
+        image = np.zeros((420, 300, 3), dtype=np.uint8)
+        image[:300] = _face_image()
+        image[300:] = (60, 90, 160)
+        image[318:322, 60:80] = (255, 255, 0)  # a mark on the image-left shoulder
+        rig = build_face_rig(_landmarks((150, 170)), image)
+        assert rig is not None
+        body = build_body_rig(rig, _skeleton((150, 200), 320, 85))
+        animator = FaceAnimator(image, rig, body)
+        np.testing.assert_array_equal(animator.render(FramePose()), image)
+
+        def mark_rows(frame: np.ndarray, column: int) -> float:
+            return float(np.nonzero(np.all(frame[:, column] == (255, 255, 0), axis=1))[0].mean())
+
+        shrugged = animator.render(FramePose(shrug_left=1.0))
+        self.assertLess(mark_rows(shrugged, 70), 319.5 - 5)
+        # The other shoulder's side and far corners stay
+        np.testing.assert_array_equal(shrugged[:, 280:], image[:, 280:])
+        np.testing.assert_array_equal(shrugged[:20], image[:20])
+
+        breathing = animator.render(FramePose(breath=1.0))
+        self.assertLess(mark_rows(breathing, 70), 319.5)
+
+        still = FaceAnimator(image, rig).render(FramePose(shrug_left=1.0, breath=1.0))
+        np.testing.assert_array_equal(still, image)
+
+
 @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg is required")
 class RenderTalkingFaceTests(unittest.TestCase):
     def _wav(self, seconds: float) -> bytes:
@@ -237,7 +379,8 @@ class RenderTalkingFaceTests(unittest.TestCase):
         assert video is not None
         self.assertEqual(video.data[4:8], b"ftyp")
         self.assertEqual((video.width, video.height), (320, 300))
-        self.assertAlmostEqual(video.duration_seconds, 1.4)
+        # 0.36 s breath before the speech, 1 s of speech, 0.4 s to close the mouth
+        self.assertAlmostEqual(video.duration_seconds, 1.76)
 
     def test_long_speech_is_cut_to_the_maximum_duration(self) -> None:
         video = render_talking_face(
@@ -246,9 +389,27 @@ class RenderTalkingFaceTests(unittest.TestCase):
             face_analyzer_loader=lambda: _FakeAnalyzer(_landmarks((150, 170))),
             fps=10,
             max_duration_seconds=1.0,
+            body_scale=0.0,
         )
         assert video is not None
+        # A still body needs no breath before the speech
         self.assertAlmostEqual(video.duration_seconds, 1.4)
+
+    def test_failing_pose_model_falls_back_to_the_face(self) -> None:
+        def broken_pose_model() -> object:
+            raise RuntimeError("no torch here")
+
+        with self.assertLogs("bot.commands.puhekuva_logic", level="ERROR"):
+            video = render_talking_face(
+                _png(_face_image()),
+                self._wav(0.5),
+                face_analyzer_loader=lambda: _FakeAnalyzer(_landmarks((150, 170))),
+                pose_model_loader=broken_pose_model,
+                text="Mitä?",
+                fps=10,
+            )
+        assert video is not None
+        self.assertEqual(video.data[4:8], b"ftyp")
 
     def test_no_face_or_no_image_gives_nothing(self) -> None:
         wav = self._wav(0.5)

@@ -405,6 +405,8 @@ class ConfigTests(unittest.TestCase):
             "PUHEKUVA_MAX_OUTPUT_DIMENSION": "540",
             "PUHEKUVA_MAX_DURATION_SECONDS": "20",
             "PUHEKUVA_MOUTH_SCALE": "1.4",
+            "PUHEKUVA_BODY_SCALE": "0",
+            "PUHEKUVA_POSE_MODEL_NAME": "",
             "PUHEKUVA_FACE_MODEL_ROOT": "/opt/faces",
         }
         with patch("bot.config._load_env_file"):
@@ -416,6 +418,9 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config.puhekuva.mouth_scale, 1.4)
         self.assertEqual(config.puhekuva.face_model_root, "/opt/faces")
         self.assertEqual(config.puhekuva.face_model_name, "buffalo_s")
+        self.assertEqual(config.puhekuva.body_scale, 0.0)
+        self.assertEqual(config.puhekuva.pose_model_name, "")
+        self.assertEqual(config.puhekuva.pose_confidence_threshold, 0.25)
 
     def test_invalid_puhekuva_config_raises_error(self) -> None:
         invalid_cases = [
@@ -423,6 +428,8 @@ class ConfigTests(unittest.TestCase):
             {"PUHEKUVA_MAX_OUTPUT_DIMENSION": "10"},
             {"PUHEKUVA_MAX_DURATION_SECONDS": "0"},
             {"PUHEKUVA_MOUTH_SCALE": "-1"},
+            {"PUHEKUVA_BODY_SCALE": "4"},
+            {"PUHEKUVA_POSE_CONFIDENCE_THRESHOLD": "2"},
             {"PUHEKUVA_FACE_MODEL_NAME": " "},
             {"PUHEKUVA_FACE_DET_SIZE": "64"},
             {"PUHEKUVA_VIDEO_CRF": "60"},

@@ -310,6 +310,9 @@ class PuhekuvaConfig:
     max_output_dimension: int = 720
     max_duration_seconds: float = 60.0
     mouth_scale: float = 1.0
+    body_scale: float = 1.0
+    pose_model_name: str = "yolo26n-pose.pt"
+    pose_confidence_threshold: float = 0.25
     video_crf: int = 23
     audio_bitrate: str = "96k"
     ffmpeg_path: str = "ffmpeg"
@@ -1224,6 +1227,12 @@ class BotConfig:
             max_output_dimension=int(os.getenv("PUHEKUVA_MAX_OUTPUT_DIMENSION", "720")),
             max_duration_seconds=float(os.getenv("PUHEKUVA_MAX_DURATION_SECONDS", "60")),
             mouth_scale=float(os.getenv("PUHEKUVA_MOUTH_SCALE", "1.0")),
+            body_scale=float(os.getenv("PUHEKUVA_BODY_SCALE", "1.0")),
+            # An empty pose model estimates the body from the face
+            pose_model_name=os.getenv("PUHEKUVA_POSE_MODEL_NAME", "yolo26n-pose.pt").strip(),
+            pose_confidence_threshold=float(
+                os.getenv("PUHEKUVA_POSE_CONFIDENCE_THRESHOLD", "0.25")
+            ),
             video_crf=int(os.getenv("PUHEKUVA_VIDEO_CRF", "23")),
             audio_bitrate=os.getenv("PUHEKUVA_AUDIO_BITRATE", "96k").strip(),
             ffmpeg_path=os.getenv("PUHEKUVA_FFMPEG_PATH", "ffmpeg").strip(),
@@ -1249,6 +1258,10 @@ class BotConfig:
             raise ValueError("PUHEKUVA_MAX_DURATION_SECONDS must be > 0")
         if not 0 <= puhekuva_config.mouth_scale <= 3:
             raise ValueError("PUHEKUVA_MOUTH_SCALE must be between 0 and 3")
+        if not 0 <= puhekuva_config.body_scale <= 3:
+            raise ValueError("PUHEKUVA_BODY_SCALE must be between 0 and 3")
+        if not 0 <= puhekuva_config.pose_confidence_threshold <= 1:
+            raise ValueError("PUHEKUVA_POSE_CONFIDENCE_THRESHOLD must be between 0 and 1")
         if not 0 <= puhekuva_config.video_crf <= 51:
             raise ValueError("PUHEKUVA_VIDEO_CRF must be between 0 and 51")
         if not puhekuva_config.ffmpeg_path:

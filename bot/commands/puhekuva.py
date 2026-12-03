@@ -14,7 +14,7 @@ from telegram.ext import Application, ContextTypes, MessageHandler, filters
 
 from bot.commands.common import command_handler
 from bot.commands.message_utils import REPLY_TO_IMAGE, message_image, reply_in_chunks
-from bot.commands.puhekuva_logic import render_talking_face
+from bot.commands.puhekuva_logic import get_pose_model, render_talking_face
 from bot.commands.tts_logic import (
     parse_tts_command,
     reencode_audio_for_telegram,
@@ -135,10 +135,18 @@ def _build_handler(
                     cfg.face_det_size,
                     cfg.face_det_threshold,
                 ),
+                pose_model_loader=(
+                    (lambda: get_pose_model(cfg.pose_model_name))
+                    if cfg.pose_model_name
+                    else None
+                ),
+                pose_confidence=cfg.pose_confidence_threshold,
+                text=text,
                 fps=cfg.fps,
                 max_output_dimension=cfg.max_output_dimension,
                 max_duration_seconds=cfg.max_duration_seconds,
                 mouth_scale=cfg.mouth_scale,
+                body_scale=cfg.body_scale,
                 ffmpeg_path=cfg.ffmpeg_path,
                 video_crf=cfg.video_crf,
                 audio_bitrate=cfg.audio_bitrate,
