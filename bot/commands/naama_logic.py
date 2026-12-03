@@ -6,11 +6,14 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from io import BytesIO
-from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
 from PIL import Image, ImageOps
+
+from bot.faces import FaceDetection as _FaceDetection
+from bot.faces import detect_faces as _detect_faces
+from bot.faces import get_face_analyzer as _get_face_analyzer
 
 LOGGER = logging.getLogger(__name__)
 
@@ -71,16 +74,9 @@ _MIN_FACE_RETRY_AREA = 0.01
 _FACE_RETRY_PADDING = 0.25
 
 _MODEL_CACHE: dict[str, Any] = {}
-_FACE_ANALYZER_CACHE: dict[tuple[str, str, int, float], Any] = {}
 _MODEL_CACHE_LOCK = threading.Lock()
 # Neither YOLO predictors nor their cached state may be shared by parallel calls
 _INFERENCE_LOCK = threading.Lock()
-
-
-@dataclass
-class _FaceDetection:
-    landmarks: np.ndarray  # (68, 3) in image pixels
-    score: float
 
 
 @dataclass
@@ -167,66 +163,7 @@ def _get_model(model_name: str, model_loader: Any = None) -> Any:
         return _MODEL_CACHE[model_name]
 
 
-def _get_face_analyzer(
-    model_name: str, model_root: str, det_size: int, det_threshold: float
-) -> Any:
-    root = Path(model_root).resolve()
-    key = (model_name, str(root), det_size, det_threshold)
-    with _MODEL_CACHE_LOCK:
-        if key not in _FACE_ANALYZER_CACHE:
-            from insightface.app import FaceAnalysis
-
-            root.mkdir(parents=True, exist_ok=True)
-            analyzer = FaceAnalysis(
-                name=model_name,
-                root=str(root),
-                allowed_modules=["detection", "landmark_3d_68"],
-                providers=["CPUExecutionProvider"],
-            )
-            analyzer.prepare(
-                ctx_id=-1, det_thresh=det_threshold, det_size=(det_size, det_size)
-            )
-            _FACE_ANALYZER_CACHE[key] = analyzer
-        return _FACE_ANALYZER_CACHE[key]
-
-
 # --- Detection --------------------------------------------------------------
-
-
-def _detect_faces(
-    analyzer: Any, image_rgb: np.ndarray, *, quarter_turns: int = 0, padding: float = 0.0
-) -> list[_FaceDetection]:
-    """Detect faces, optionally in a padded and turned copy of the image.
-
-    Landmarks are always returned in the coordinates of `image_rgb`.
-    """
-    height, width = image_rgb.shape[:2]
-    pad = int(round(max(height, width) * padding))
-    bgr = image_rgb[:, :, ::-1]
-    if pad:
-        bgr = np.pad(bgr, ((pad, pad), (pad, pad), (0, 0)))
-    padded_h, padded_w = bgr.shape[:2]
-    turned = np.ascontiguousarray(np.rot90(bgr, quarter_turns))
-
-    faces = []
-    for face in analyzer.get(turned):
-        raw = getattr(face, "landmark_3d_68", None)
-        if raw is None:
-            continue
-        landmarks = np.array(raw, dtype=np.float64)
-        if landmarks.shape != (68, 3) or not np.all(np.isfinite(landmarks)):
-            continue
-        x, y = landmarks[:, 0].copy(), landmarks[:, 1].copy()
-        # Undo np.rot90, which turns the image counterclockwise
-        if quarter_turns == 1:
-            x, y = padded_w - 1 - y, x
-        elif quarter_turns == 2:
-            x, y = padded_w - 1 - x, padded_h - 1 - y
-        elif quarter_turns == 3:
-            x, y = y, padded_h - 1 - x
-        landmarks[:, 0], landmarks[:, 1] = x - pad, y - pad
-        faces.append(_FaceDetection(landmarks, float(getattr(face, "det_score", 1.0))))
-    return faces
 
 
 def _points_inside(mask: np.ndarray, points: np.ndarray) -> float:

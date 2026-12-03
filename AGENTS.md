@@ -29,6 +29,7 @@ When extending this project:
   - `naama.py` + `naama_logic.py` (YOLO masks + InsightFace 3D landmarks; folds each face along its own `MirrorAxis`, YOLO pose as fallback)
   - `niilo.py` + `niilo_logic.py`
   - `paranna.py` + `paranna_logic.py`
+  - `puhekuva.py` + `puhekuva_logic.py` (`x puhuu: <teksti>` on/answering a picture: TTS speech + lip-synced face warp MP4; loudness drives the jaw, spectral centroid rounds/spreads the lips, painted teeth/tongue, blinks, brow lifts, head sway; voice-only fallback without a face)
   - `mine.py` + `mine_logic.py`
   - `meme.py` + `meme_logic.py`
   - `mumble.py` + `mumble_logic.py`
@@ -40,9 +41,11 @@ When extending this project:
   - `weather.py` + `weather_logic.py`
 - Shared command utilities in `bot/commands/`:
   - `common.py`: `@command_handler` decorator for chat tracking and error handling
-  - `message_utils.py`: `split_message(...)`, `reply_in_chunks(...)`, `reply_with_image(...)`, and `reply_with_card(...)` (with automatic fallback to text on upload error)
+  - `message_utils.py`: `message_image(...)` (photo or image file of a message), `REPLY_TO_IMAGE` filter (keeps `x puhuu:` answers to pictures away from `tts`), `split_message(...)`, `reply_in_chunks(...)`, `reply_with_image(...)`, and `reply_with_card(...)` (with automatic fallback to text on upload error)
 - Shared vision client in `bot/vision.py`:
   - `prepare_image_data_url(...)` (downscale + JPEG + base64 data URL) and `describe_image_with_eyes(...)` (OpenAI-compatible `/v1/chat/completions` client for Eyes, returns "" on failure)
+- Shared face landmarks in `bot/faces.py`:
+  - `get_face_analyzer(...)` (cached InsightFace detection + 3D 68-point landmarks) and `detect_faces(...)` (optionally in padded/turned copies, landmarks mapped back); used by `naama` and `puhekuva`
 - Picture rendering system in `bot/rendering/`:
   - `engine.py`: 4:3 Windows XP Luna desktop on vintage CRT monitor renderer (`DesktopScene`, `render_card`, `render_text_card`, `render_table_card`) with scrollable viewport, Picture & Fax Viewer gallery stage, multi-window cascading/background snapshot windows, exact ink-bbox typography, light-surface contrast adaptation, and system font resolution
   - `desktop_state.py`: Persistent per-chat Windows XP desktop (`storage/desktop_state.json` + real window pixels in `storage/desktop_snapshots/*.png`): open windows and z-order (`DesktopWindowState`, `DesktopState`), mouse cursor, waifu position/facing, last-active time, and close-or-cascade transitions (`plan_desktop_transition`, `load_desktop_state`, `save_desktop_state`). Every video starts on the exact desktop the previous one ended on; all formats (MP4/GIF/PNG) share it, and `reply_with_card` serializes commands per chat and saves only after the picture was delivered
@@ -67,7 +70,7 @@ When extending this project:
 - Type protocols live in `bot/protocols.py` (`CommandModule`, `TaskModule`).
 - JSON storage abstraction lives in `bot/storage.py` (`load_json_data`, `save_json_data`).
 - Message handlers use `filters.Regex` (avoid broad text filters that can block later handlers).
-- Runtime configuration is provided by `BotConfig` in `bot/config.py` with domain sub-configs (`WeatherConfig`, `Cs2RssConfig`, `NaamaConfig` with `face_*` landmark settings (empty `face_model_name` disables them), `OllamaConfig`, `EyesConfig`, `TwitchConfig`, `ParannaConfig`, `TtsConfig`, `TelkkariConfig`, `SttConfig`, `ReminderConfig`, `TiivistaConfig` with `vision_*`/`direct_prompt`, `MemeConfig` with `vision_*`, `direct_prompt`, caption word/char caps (`max_top_words`/`max_bottom_words`, `max_top_chars`/`max_bottom_chars`) and render fit tuning (`min_font_size`, `max_caption_fraction`), `CraftyConfig`, `MumbleConfig`, `RenderingConfig`, `MaratonConfig`, `NiiloConfig`).
+- Runtime configuration is provided by `BotConfig` in `bot/config.py` with domain sub-configs (`WeatherConfig`, `Cs2RssConfig`, `NaamaConfig` with `face_*` landmark settings (empty `face_model_name` disables them), `OllamaConfig`, `EyesConfig`, `TwitchConfig`, `ParannaConfig`, `TtsConfig`, `TelkkariConfig`, `SttConfig`, `ReminderConfig`, `TiivistaConfig` with `vision_*`/`direct_prompt`, `MemeConfig` with `vision_*`, `direct_prompt`, caption word/char caps (`max_top_words`/`max_bottom_words`, `max_top_chars`/`max_bottom_chars`) and render fit tuning (`min_font_size`, `max_caption_fraction`), `CraftyConfig`, `MumbleConfig`, `RenderingConfig`, `MaratonConfig`, `NiiloConfig`, `PuhekuvaConfig` with face model, fps, output size, max duration, `mouth_scale` and ffmpeg encode settings).
 
 - Active chat persistence is handled in `bot/active_chats.py` under `storage/active_chat_ids.json`.
 - Targeted tests: `python -m unittest tests.test_weather_logic` (replace module with the area you changed).

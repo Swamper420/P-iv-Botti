@@ -398,6 +398,43 @@ class ConfigTests(unittest.TestCase):
                         BotConfig.from_environment()
 
 
+    def test_puhekuva_custom_config(self) -> None:
+        env = {
+            "TELEGRAM_BOT_TOKEN": "token",
+            "PUHEKUVA_FPS": "30",
+            "PUHEKUVA_MAX_OUTPUT_DIMENSION": "540",
+            "PUHEKUVA_MAX_DURATION_SECONDS": "20",
+            "PUHEKUVA_MOUTH_SCALE": "1.4",
+            "PUHEKUVA_FACE_MODEL_ROOT": "/opt/faces",
+        }
+        with patch("bot.config._load_env_file"):
+            with patch.dict(os.environ, env, clear=True):
+                config = BotConfig.from_environment()
+        self.assertEqual(config.puhekuva.fps, 30)
+        self.assertEqual(config.puhekuva.max_output_dimension, 540)
+        self.assertEqual(config.puhekuva.max_duration_seconds, 20.0)
+        self.assertEqual(config.puhekuva.mouth_scale, 1.4)
+        self.assertEqual(config.puhekuva.face_model_root, "/opt/faces")
+        self.assertEqual(config.puhekuva.face_model_name, "buffalo_s")
+
+    def test_invalid_puhekuva_config_raises_error(self) -> None:
+        invalid_cases = [
+            {"PUHEKUVA_FPS": "0"},
+            {"PUHEKUVA_MAX_OUTPUT_DIMENSION": "10"},
+            {"PUHEKUVA_MAX_DURATION_SECONDS": "0"},
+            {"PUHEKUVA_MOUTH_SCALE": "-1"},
+            {"PUHEKUVA_FACE_MODEL_NAME": " "},
+            {"PUHEKUVA_FACE_DET_SIZE": "64"},
+            {"PUHEKUVA_VIDEO_CRF": "60"},
+            {"PUHEKUVA_MAX_IMAGE_BYTES": "0"},
+        ]
+        for extra_env in invalid_cases:
+            env = {"TELEGRAM_BOT_TOKEN": "token", **extra_env}
+            with patch("bot.config._load_env_file"):
+                with patch.dict(os.environ, env, clear=True):
+                    with self.assertRaises(ValueError, msg=f"Expected ValueError for {extra_env}"):
+                        BotConfig.from_environment()
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -9,7 +9,7 @@ from telegram.constants import ChatAction
 from telegram.ext import Application, ContextTypes, MessageHandler, filters
 
 from bot.commands.common import command_handler
-from bot.commands.message_utils import reply_in_chunks
+from bot.commands.message_utils import REPLY_TO_IMAGE, reply_in_chunks
 from bot.commands.tts_logic import (
     extract_voice_ids,
     format_voices_list,
@@ -24,6 +24,9 @@ from bot.config import BotConfig
 LOGGER = logging.getLogger(__name__)
 
 COMMAND_USAGE = "*ääni* puhuu: <teksti> | puhuu: <teksti> | *ääni* puhuu selkeästi: <teksti> | !äänet"
+
+_PUHUU_REGEX = r"(?i)^\s*!?(?:[^\n:]+\s+)?puhuu(?:\s+selkeästi)?:"
+_VOICES_REGEX = r"(?i)^\s*!(?:äänet|aanet)\b"
 
 
 def _build_handler(
@@ -109,9 +112,8 @@ def _build_handler(
 def register(application: Application, config: BotConfig) -> None:
     application.add_handler(
         MessageHandler(
-            filters.Regex(
-                r"(?i)^\s*(?:!?(?:[^\n:]+\s+)?puhuu(?:\s+selkeästi)?:|!(?:äänet|aanet)\b)"
-            ),
+            # "x puhuu:" in answer to a picture makes the picture talk (puhekuva)
+            (filters.Regex(_PUHUU_REGEX) & ~REPLY_TO_IMAGE) | filters.Regex(_VOICES_REGEX),
             _build_handler(config),
         )
     )

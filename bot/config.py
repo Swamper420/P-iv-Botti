@@ -300,6 +300,23 @@ class NiiloConfig:
 
 
 @dataclass(frozen=True)
+class PuhekuvaConfig:
+    max_image_bytes: int = 10_000_000
+    face_model_name: str = "buffalo_s"
+    face_model_root: str = "storage/models/insightface"
+    face_det_size: int = 640
+    face_det_threshold: float = 0.5
+    fps: int = 25
+    max_output_dimension: int = 720
+    max_duration_seconds: float = 60.0
+    mouth_scale: float = 1.0
+    video_crf: int = 23
+    audio_bitrate: str = "96k"
+    ffmpeg_path: str = "ffmpeg"
+    render_timeout_seconds: int = 180
+
+
+@dataclass(frozen=True)
 class BotConfig:
     telegram_bot_token: str
     storage_dir: Path
@@ -322,6 +339,7 @@ class BotConfig:
     rendering: RenderingConfig = RenderingConfig()
     maraton: MaratonConfig = MaratonConfig()
     niilo: NiiloConfig = NiiloConfig()
+    puhekuva: PuhekuvaConfig = PuhekuvaConfig()
 
 
 
@@ -1194,6 +1212,50 @@ class BotConfig:
             max_video_frames=niilo_max_video_frames,
         )
 
+        puhekuva_config = PuhekuvaConfig(
+            max_image_bytes=int(os.getenv("PUHEKUVA_MAX_IMAGE_BYTES", "10000000")),
+            face_model_name=os.getenv("PUHEKUVA_FACE_MODEL_NAME", "buffalo_s").strip(),
+            face_model_root=os.getenv(
+                "PUHEKUVA_FACE_MODEL_ROOT", str(storage_dir / "models" / "insightface")
+            ).strip(),
+            face_det_size=int(os.getenv("PUHEKUVA_FACE_DET_SIZE", "640")),
+            face_det_threshold=float(os.getenv("PUHEKUVA_FACE_DET_THRESHOLD", "0.5")),
+            fps=int(os.getenv("PUHEKUVA_FPS", "25")),
+            max_output_dimension=int(os.getenv("PUHEKUVA_MAX_OUTPUT_DIMENSION", "720")),
+            max_duration_seconds=float(os.getenv("PUHEKUVA_MAX_DURATION_SECONDS", "60")),
+            mouth_scale=float(os.getenv("PUHEKUVA_MOUTH_SCALE", "1.0")),
+            video_crf=int(os.getenv("PUHEKUVA_VIDEO_CRF", "23")),
+            audio_bitrate=os.getenv("PUHEKUVA_AUDIO_BITRATE", "96k").strip(),
+            ffmpeg_path=os.getenv("PUHEKUVA_FFMPEG_PATH", "ffmpeg").strip(),
+            render_timeout_seconds=int(
+                os.getenv("PUHEKUVA_RENDER_TIMEOUT_SECONDS", "180")
+            ),
+        )
+        if puhekuva_config.max_image_bytes < 1:
+            raise ValueError("PUHEKUVA_MAX_IMAGE_BYTES must be >= 1")
+        if not puhekuva_config.face_model_name:
+            raise ValueError("PUHEKUVA_FACE_MODEL_NAME must not be empty")
+        if not puhekuva_config.face_model_root:
+            raise ValueError("PUHEKUVA_FACE_MODEL_ROOT must not be empty")
+        if not 128 <= puhekuva_config.face_det_size <= 2048:
+            raise ValueError("PUHEKUVA_FACE_DET_SIZE must be between 128 and 2048")
+        if not 0 <= puhekuva_config.face_det_threshold <= 1:
+            raise ValueError("PUHEKUVA_FACE_DET_THRESHOLD must be between 0 and 1")
+        if not 5 <= puhekuva_config.fps <= 60:
+            raise ValueError("PUHEKUVA_FPS must be between 5 and 60")
+        if not 64 <= puhekuva_config.max_output_dimension <= 4096:
+            raise ValueError("PUHEKUVA_MAX_OUTPUT_DIMENSION must be between 64 and 4096")
+        if puhekuva_config.max_duration_seconds <= 0:
+            raise ValueError("PUHEKUVA_MAX_DURATION_SECONDS must be > 0")
+        if not 0 <= puhekuva_config.mouth_scale <= 3:
+            raise ValueError("PUHEKUVA_MOUTH_SCALE must be between 0 and 3")
+        if not 0 <= puhekuva_config.video_crf <= 51:
+            raise ValueError("PUHEKUVA_VIDEO_CRF must be between 0 and 51")
+        if not puhekuva_config.ffmpeg_path:
+            raise ValueError("PUHEKUVA_FFMPEG_PATH must not be empty")
+        if puhekuva_config.render_timeout_seconds < 1:
+            raise ValueError("PUHEKUVA_RENDER_TIMEOUT_SECONDS must be >= 1")
+
         return cls(
             telegram_bot_token=token,
             storage_dir=storage_dir,
@@ -1216,6 +1278,7 @@ class BotConfig:
             rendering=rendering_config,
             maraton=maraton_config,
             niilo=niilo_config,
+            puhekuva=puhekuva_config,
         )
 
 

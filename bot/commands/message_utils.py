@@ -6,7 +6,10 @@ from io import BytesIO
 from pathlib import Path
 from weakref import WeakValueDictionary
 
-from telegram import InputFile, Update
+from typing import Any
+
+from telegram import Document, InputFile, Message, PhotoSize, Update
+from telegram.ext import filters
 
 from bot.rendering.animator import (
     RenderedVideo,
@@ -37,6 +40,27 @@ def _ensure_ext(filename: str, ext: str) -> str:
     stem = Path(filename).stem or "card"
     clean_ext = ext if ext.startswith(".") else f".{ext}"
     return f"{stem}{clean_ext}"
+
+
+def message_image(message: Any) -> PhotoSize | Document | None:
+    """The picture of a message: its largest photo size, or an image sent as a file."""
+    photos = getattr(message, "photo", None)
+    if photos:
+        return photos[-1]
+    document = getattr(message, "document", None)
+    mime_type = getattr(document, "mime_type", None)
+    if isinstance(mime_type, str) and mime_type.startswith("image/"):
+        return document
+    return None
+
+
+class _ReplyToImageFilter(filters.MessageFilter):
+    def filter(self, message: Message) -> bool:
+        return message_image(message.reply_to_message) is not None
+
+
+# Messages that answer a picture (photo or image file)
+REPLY_TO_IMAGE = _ReplyToImageFilter(name="REPLY_TO_IMAGE")
 
 
 def split_message(text: str, max_length: int = 5000) -> list[str]:
