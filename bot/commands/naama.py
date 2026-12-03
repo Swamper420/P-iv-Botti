@@ -84,12 +84,14 @@ def _build_handler(
                 chat_id=update.effective_chat.id, action=ChatAction.UPLOAD_PHOTO
             )
 
-        tg_file = await context.bot.get_file(target_photo.file_id)
-        photo_data = await tg_file.download_as_bytearray()
-        photo_bytes = bytes(photo_data)
-
         naama_cfg = config.naama
-        if len(photo_bytes) > naama_cfg.max_image_bytes:
+        photo_bytes = b""
+        too_large = (target_photo.file_size or 0) > naama_cfg.max_image_bytes
+        if not too_large:
+            tg_file = await context.bot.get_file(target_photo.file_id)
+            photo_bytes = bytes(await tg_file.download_as_bytearray())
+            too_large = len(photo_bytes) > naama_cfg.max_image_bytes
+        if too_large:
             await reply_in_chunks(
                 update,
                 "Kuva on liian suuri käsittelyyn.",
@@ -103,6 +105,10 @@ def _build_handler(
             model_name=naama_cfg.model_name,
             confidence_threshold=naama_cfg.confidence_threshold,
             mask_threshold=naama_cfg.mask_threshold,
+            face_model_name=naama_cfg.face_model_name,
+            face_model_root=naama_cfg.face_model_root,
+            face_det_size=naama_cfg.face_det_size,
+            face_det_threshold=naama_cfg.face_det_threshold,
             action=action,
             side=side,
         )

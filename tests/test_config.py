@@ -21,6 +21,10 @@ class ConfigTests(unittest.TestCase):
                 "NAAMA_CONFIDENCE_THRESHOLD": "0.25",
                 "NAAMA_MASK_THRESHOLD": "0.45",
                 "NAAMA_MAX_IMAGE_BYTES": "7654321",
+                "NAAMA_FACE_MODEL_NAME": "buffalo_l",
+                "NAAMA_FACE_MODEL_ROOT": "/opt/faces",
+                "NAAMA_FACE_DET_SIZE": "320",
+                "NAAMA_FACE_DET_THRESHOLD": "0.4",
                 "OLLAMA_BASE_URL": "http://ollama.example:11434",
                 "OLLAMA_MODEL": "qwen2.5",
                 "OLLAMA_DEFAULT_NUM_PREDICT": "150",
@@ -73,6 +77,10 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config.naama.confidence_threshold, 0.25)
         self.assertEqual(config.naama.mask_threshold, 0.45)
         self.assertEqual(config.naama.max_image_bytes, 7654321)
+        self.assertEqual(config.naama.face_model_name, "buffalo_l")
+        self.assertEqual(config.naama.face_model_root, "/opt/faces")
+        self.assertEqual(config.naama.face_det_size, 320)
+        self.assertEqual(config.naama.face_det_threshold, 0.4)
         self.assertEqual(config.ollama.base_url, "http://ollama.example:11434")
         self.assertEqual(config.ollama.model, "qwen2.5")
         self.assertEqual(config.ollama.default_num_predict, 150)

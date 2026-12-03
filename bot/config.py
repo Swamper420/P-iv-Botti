@@ -48,6 +48,10 @@ class NaamaConfig:
     confidence_threshold: float = 0.15
     mask_threshold: float = 0.35
     max_image_bytes: int = 10_000_000
+    face_model_name: str = "buffalo_s"
+    face_model_root: str = "storage/models/insightface"
+    face_det_size: int = 640
+    face_det_threshold: float = 0.5
 
 
 @dataclass(frozen=True)
@@ -525,6 +529,21 @@ class BotConfig:
         )
         if naama_max_image_bytes < 1:
             raise ValueError("NAAMA_MAX_IMAGE_BYTES must be >= 1")
+        # An empty model name disables face landmarks (YOLO pose is used instead)
+        naama_face_model_name = os.getenv("NAAMA_FACE_MODEL_NAME", "buffalo_s").strip()
+        naama_face_model_root = os.getenv(
+            "NAAMA_FACE_MODEL_ROOT", str(storage_dir / "models" / "insightface")
+        ).strip()
+        if not naama_face_model_root:
+            raise ValueError("NAAMA_FACE_MODEL_ROOT must not be empty")
+        naama_face_det_size = int(os.getenv("NAAMA_FACE_DET_SIZE", "640"))
+        if not 128 <= naama_face_det_size <= 2048:
+            raise ValueError("NAAMA_FACE_DET_SIZE must be between 128 and 2048")
+        naama_face_det_threshold = float(
+            os.getenv("NAAMA_FACE_DET_THRESHOLD", "0.5")
+        )
+        if not 0 <= naama_face_det_threshold <= 1:
+            raise ValueError("NAAMA_FACE_DET_THRESHOLD must be between 0 and 1")
 
         ollama_default_num_predict = int(
             os.getenv("OLLAMA_DEFAULT_NUM_PREDICT", "100")
@@ -583,6 +602,10 @@ class BotConfig:
             confidence_threshold=naama_confidence_threshold,
             mask_threshold=naama_mask_threshold,
             max_image_bytes=naama_max_image_bytes,
+            face_model_name=naama_face_model_name,
+            face_model_root=naama_face_model_root,
+            face_det_size=naama_face_det_size,
+            face_det_threshold=naama_face_det_threshold,
         )
 
         ollama_config = OllamaConfig(

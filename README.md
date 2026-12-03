@@ -14,7 +14,7 @@ Async and modular Telegram bot skeleton.
 
 - **`!help`**: Auto-discovers and lists available bot commands.
 - **`!hoi` / `!hoijaa`**: Manages and pings mention lists for chat groups (`!hoi <lista>`, `!hoi @käyttäjä <lista>`, `!hoijaa @käyttäjä <lista>`).
-- **`!naama` / `!naamatarra`**: Segments the person from a photo (or replied photo), applies a random background image, and overlays random accessories from `storage/naama/`.
+- **`!naama` / `!naamatarra`**: Finds every person and animal in a photo (or replied photo) and mirrors them symmetrically along the middle of the face, or cuts them out as a sticker. Follows the face's real midline (InsightFace 3D landmarks, with YOLO pose as fallback), so tilted, turned and sideways heads work too. Suffixes pick the half to keep: `o` right, `v` left, `y` top, `a` bottom.
 - **`!meme [vihje]`**: Photo-only meme generator. Send a photo with caption `!meme [vihje]` or reply to a photo with `!meme [vihje]`. The external Eyes vision model (`eyes-gemma-4-12b-q4`) writes the funny Finnish top/bottom caption directly from the image (Eyes description + local Ollama, then local YOLO + Tesseract OCR + Ollama as fallbacks), rendered in classic meme style over the original photo.
 - **`!sääkuva <kaupunki>`**: Fetches current weather information from OpenWeather and weather camera images from Digitraffic for the requested location.
 - **`!twitch`**: Shows current status and live links for configured Twitch channels.
