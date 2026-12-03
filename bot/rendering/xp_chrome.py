@@ -719,8 +719,12 @@ def draw_xp_taskbar(
     net_rx: bool = True,
     net_tx: bool = True,
     windows: Sequence[tuple[str, str, bool]] | None = None,
-) -> None:
-    """Draw the iconic Windows XP Luna Taskbar with Quick Launch and System Tray."""
+) -> list[tuple[int, int, int, int]]:
+    """Draw the iconic Windows XP Luna Taskbar with Quick Launch and System Tray.
+
+    Returns the clickable rectangle of every drawn window button, in ``windows`` order.
+    """
+    tab_rects: list[tuple[int, int, int, int]] = []
     sw, sh = img.size
     ty = sh - taskbar_h
 
@@ -866,7 +870,9 @@ def draw_xp_taskbar(
                 font=font_tab,
                 fill=tab_fg,
             )
+            tab_rects.append((cur_x, tab_y, cur_x + tw, tab_y + tab_h))
             cur_x += tw + gap
+    return tab_rects
 
 
 def draw_xp_scrollbar(

@@ -4,15 +4,25 @@ import asyncio
 import logging
 from io import BytesIO
 from pathlib import Path
+from weakref import WeakValueDictionary
 
 from telegram import InputFile, Update
 
-from bot.rendering.animator import render_card_gif, render_card_video
-from bot.rendering.desktop_state import load_desktop_state, save_desktop_state
-from bot.rendering.engine import render_card
+from bot.rendering.animator import (
+    RenderedVideo,
+    render_card_animation,
+    render_card_still,
+    render_card_video,
+)
+from bot.rendering.desktop_state import DesktopState, load_desktop_state, save_desktop_state
 from bot.rendering.models import XP_THEME, Card, Theme
 
 LOGGER = logging.getLogger(__name__)
+
+# One desktop per chat: commands sent at the same time must use it one after another
+_DESKTOP_LOCKS: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+
+_MEDIA_EXTENSIONS = {"video/mp4": ".mp4", "image/gif": ".gif", "image/png": ".png"}
 
 
 def _is_gif_bytes(data: bytes) -> bool:
@@ -68,7 +78,7 @@ async def reply_with_image(
     video_width: int | None = None,
     video_height: int | None = None,
     video_duration: int | None = None,
-) -> None:
+) -> bool:
     """Replies to update with an MP4 video, animated GIF, or static image.
 
     - MP4 payloads are delivered via ``reply_video(..., supports_streaming=True)``
@@ -76,10 +86,11 @@ async def reply_with_image(
     - GIF payloads are delivered via ``reply_animation``.
     - Static images are delivered via ``reply_photo``.
     Falls back cleanly to ``fallback_text`` on upload errors.
+    Returns True only when the picture itself was delivered.
     """
     message = update.effective_message
     if message is None:
-        return
+        return False
 
     if isinstance(image, (bytes, bytearray)):
         raw_head = bytes(image[:12])
@@ -131,6 +142,21 @@ async def reply_with_image(
             )
         else:
             raise
+        return False
+    return True
+
+
+def _render_card_media(card: Card, theme: Theme, desktop_state: DesktopState) -> RenderedVideo:
+    """Render the best configured format (MP4, else GIF, or a static PNG)."""
+    fmt = (theme.video_format or "mp4").strip().lower()
+    if not theme.animated or fmt == "png":
+        return render_card_still(card, theme, desktop_state=desktop_state)
+    if fmt == "mp4":
+        try:
+            return render_card_video(card, theme, desktop_state=desktop_state)
+        except Exception as exc:
+            LOGGER.warning("MP4 video render failed (%s); falling back to GIF.", exc)
+    return render_card_animation(card, theme, desktop_state=desktop_state)
 
 
 async def reply_with_card(
@@ -146,60 +172,31 @@ async def reply_with_card(
     """Renders a card asynchronously as an HD 4:3 Windows XP CRT video (MP4) and replies.
 
     Automatically falls back to GIF if ``ffmpeg`` is unavailable, or static PNG
-    when ``animated=False`` / ``video_format="png"``.
+    when ``animated=False`` / ``video_format="png"``. Every format continues from the
+    chat's persistent desktop and leaves its result there.
     """
     effective_theme = theme if theme is not None else XP_THEME
-    fmt = (effective_theme.video_format or "mp4").strip().lower()
-    if not effective_theme.animated or fmt == "png":
-        img_bytes = await asyncio.to_thread(render_card, card, effective_theme)
-        await reply_with_image(
+    chat_id = str(update.effective_chat.id) if update.effective_chat is not None else "default"
+    lock = _DESKTOP_LOCKS.setdefault(chat_id, asyncio.Lock())
+    async with lock:
+        desktop_state = await asyncio.to_thread(load_desktop_state, chat_id)
+        rendered = await asyncio.to_thread(_render_card_media, card, effective_theme, desktop_state)
+        is_video = rendered.mime_type == "video/mp4"
+        delivered = await reply_with_image(
             update=update,
-            image=img_bytes,
+            image=rendered.data,
             caption=caption,
             fallback_text=fallback_text,
-            filename=_ensure_ext(filename, ".png"),
+            filename=_ensure_ext(filename, _MEDIA_EXTENSIONS[rendered.mime_type]),
             max_reply_length=max_reply_length,
             parse_mode=parse_mode,
+            video_width=rendered.width if is_video else None,
+            video_height=rendered.height if is_video else None,
+            video_duration=rendered.duration if is_video else None,
         )
-        return
-
-    if fmt == "mp4":
-        chat_id = str(update.effective_chat.id) if update.effective_chat is not None else "default"
-        desktop_state = await asyncio.to_thread(load_desktop_state, chat_id)
-        try:
-            rendered = await asyncio.to_thread(
-                render_card_video,
-                card,
-                effective_theme,
-                desktop_state=desktop_state,
-            )
-            if rendered.next_desktop_state is not None:
-                await asyncio.to_thread(
-                    save_desktop_state, chat_id, rendered.next_desktop_state
-                )
-            await reply_with_image(
-                update=update,
-                image=rendered.data,
-                caption=caption,
-                fallback_text=fallback_text,
-                filename=_ensure_ext(filename, ".mp4"),
-                max_reply_length=max_reply_length,
-                parse_mode=parse_mode,
-                video_width=rendered.width,
-                video_height=rendered.height,
-                video_duration=rendered.duration,
-            )
-            return
-        except Exception as exc:
-            LOGGER.warning("MP4 video render failed (%s); falling back to GIF.", exc)
-
-    gif_bytes = await asyncio.to_thread(render_card_gif, card, effective_theme)
-    await reply_with_image(
-        update=update,
-        image=gif_bytes,
-        caption=caption,
-        fallback_text=fallback_text,
-        filename=_ensure_ext(filename, ".gif"),
-        max_reply_length=max_reply_length,
-        parse_mode=parse_mode,
-    )
+        # The desktop only moves on when the chat has actually seen it move
+        if delivered and rendered.next_desktop_state is not None:
+            try:
+                await asyncio.to_thread(save_desktop_state, chat_id, rendered.next_desktop_state)
+            except OSError as exc:
+                LOGGER.warning("Could not persist desktop of chat %s: %s", chat_id, exc)

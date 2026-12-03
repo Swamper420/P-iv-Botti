@@ -5,8 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 import functools
 from io import BytesIO
+import logging
 from pathlib import Path
-from typing import Sequence
+import time
+from typing import Any, Sequence
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -120,6 +122,9 @@ MONO_BOLD_CANDIDATES = (
     "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
     "/usr/share/fonts/Adwaita/AdwaitaMono-Regular.ttf",
 )
+
+
+LOGGER = logging.getLogger(__name__)
 
 
 def _hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
@@ -580,6 +585,9 @@ class DesktopScene:
     window_to_close: DesktopWindowState | None
     initial_waifu_x: int
     active_close_rect: tuple[int, int, int, int]
+    client_h: int
+    initial_windows: tuple[DesktopWindowState, ...]
+    closing_tab_rect: tuple[int, int, int, int] | None
 
 
 class CardRenderer:
@@ -650,12 +658,12 @@ class CardRenderer:
             self.waifu_lane_w = 144 if is_hd else 124
             self.desktop_pad_right = self.waifu_lane_w
             self.waifu_anchor_x = self.screen_w - (self.waifu_lane_w // 2)
-            self.waifu_height = min(224, max(160, int(round(self.screen_h * 0.35))))
+            self.waifu_height = min(290, max(170, int(round(self.screen_h * 0.42))))
         else:
             self.waifu_lane_w = 0
             self.desktop_pad_right = (16 if is_hd else 14) if self.show_desktop_icons else max(6, int(self.screen_w * 0.02))
             self.waifu_anchor_x = self.screen_w - 64
-            self.waifu_height = 180
+            self.waifu_height = 170
         self.desktop_pad_top = (14 if is_hd else 12) if self.screen_h >= 360 else 6
         self.desktop_pad_bot = (12 if is_hd else 10) if self.screen_h >= 360 else 6
 
@@ -689,6 +697,7 @@ class CardRenderer:
         self._gallery_pressed_target: str | None = None
         self._gallery_toolbar_rects: dict[str, tuple[int, int, int, int]] = {}
         self._cmd_cursor_on: bool = False
+        self._snapshot_cache: dict[bytes, Image.Image | None] = {}
 
     def _detect_gallery_count(self) -> int:
         for el in self.card.elements:
@@ -808,7 +817,9 @@ class CardRenderer:
 
         init_wx = self.waifu_anchor_x
         if self.desktop_state is not None and self.desktop_state.waifu_x is not None:
-            init_wx = max(80, min(self.screen_w - 48, int(self.desktop_state.waifu_x)))
+            init_wx = max(48, min(self.screen_w - 48, int(self.desktop_state.waifu_x)))
+
+        initial_windows = tuple(self.desktop_state.open_windows) if self.desktop_state else ()
 
         active_close_rect = get_xp_window_close_rect(
             win_x, win_y, self.win_w, titlebar_h=self.titlebar_h, border_w=self.win_border
@@ -849,7 +860,57 @@ class CardRenderer:
             window_to_close=self.window_to_close,
             initial_waifu_x=init_wx,
             active_close_rect=active_close_rect,
+            client_h=avail_body_h,
+            initial_windows=initial_windows,
+            closing_tab_rect=self._closing_tab_rect(initial_windows),
         )
+
+    def _closing_tab_rect(
+        self, windows: tuple[DesktopWindowState, ...]
+    ) -> tuple[int, int, int, int] | None:
+        """Taskbar button of the window to close when other windows cover it, else None."""
+        if self.window_to_close is None or windows[-1] is self.window_to_close:
+            return None
+        probe = Image.new("RGB", (self.screen_w, self.screen_h))
+        rects = self._draw_taskbar(probe, [(w.title, w.icon_kind, False) for w in windows])
+        index = next(i for i, w in enumerate(windows) if w is self.window_to_close)
+        return rects[index] if index < len(rects) else None
+
+    def _draw_taskbar(
+        self,
+        img: Image.Image,
+        windows: list[tuple[str, str, bool]],
+        *,
+        net_rx: bool = True,
+        net_tx: bool = True,
+    ) -> list[tuple[int, int, int, int]]:
+        return draw_xp_taskbar(
+            img,
+            ImageDraw.Draw(img),
+            self.palette,
+            window_title=self.card.title,
+            icon_kind=self._icon_kind,
+            font_start=self.font_start,
+            font_tab=self.font_taskbar,
+            font_clock=self.font_small,
+            taskbar_h=self.taskbar_h,
+            net_rx=net_rx,
+            net_tx=net_tx,
+            windows=windows,
+        )
+
+    def _decode_snapshot(self, png: bytes | None) -> Image.Image | None:
+        """Decode persisted window pixels once; damaged files count as missing."""
+        if not png:
+            return None
+        if png not in self._snapshot_cache:
+            try:
+                with Image.open(BytesIO(png)) as im:
+                    self._snapshot_cache[png] = im.convert("RGB")
+            except Exception as exc:
+                LOGGER.warning("Ignoring unreadable desktop window snapshot: %s", exc)
+                self._snapshot_cache[png] = None
+        return self._snapshot_cache[png]
 
     def _draw_snapshot_window(
         self,
@@ -861,7 +922,7 @@ class CardRenderer:
         close_hovered: bool = False,
         close_pressed: bool = False,
     ) -> None:
-        """Render a persisted DesktopWindowState on the desktop with its real summary content."""
+        """Render a persisted window with its stored pixels (or a text summary without them)."""
         max_w = max(180, self.screen_w - 20)
         wx = max(6, min(self.screen_w - 180, int(win_state.win_x)))
         wy = max(6, min(self.screen_h - self.taskbar_h - 80, int(win_state.win_y)))
@@ -889,6 +950,11 @@ class CardRenderer:
             close_hovered=close_hovered,
             close_pressed=close_pressed,
         )
+
+        snapshot = self._decode_snapshot(win_state.snapshot_png)
+        if snapshot is not None and snapshot.size == (client_w, avail_h):
+            img.paste(snapshot, (client_x, body_y))
+            return
 
         body_limit_y = body_y + avail_h
         if win_state.footer and avail_h >= self.statusbar_h + 12:
@@ -953,7 +1019,25 @@ class CardRenderer:
         self._draw_client_body(body_draw, body_canvas, scene.viewport_w)
         return body_canvas, dict(self._gallery_toolbar_rects)
 
-    def build_next_desktop_state(self, scene: DesktopScene, final_waifu_x: int | None = None) -> DesktopState:
+    def capture_window_pixels(
+        self, scene: DesktopScene, body_canvas: Image.Image, *, scroll_y: int = 0
+    ) -> bytes:
+        """PNG of the active window's client area exactly as it is currently shown."""
+        layer, _ = self.compose_desktop_layer(scene, body_canvas, scroll_y=scroll_y)
+        x, y = scene.client_x, scene.body_y
+        out = BytesIO()
+        layer.crop((x, y, x + scene.client_w, y + scene.client_h)).save(out, format="PNG")
+        return out.getvalue()
+
+    def build_next_desktop_state(
+        self,
+        scene: DesktopScene,
+        final_waifu_x: int | None = None,
+        *,
+        window_png: bytes | None = None,
+        waifu_facing: str = "left",
+        cursor_pos: tuple[int, int] | None = None,
+    ) -> DesktopState:
         """Build the updated persistent DesktopState after this command's window is open."""
         new_win = build_window_state_from_card(
             self.card,
@@ -963,16 +1047,21 @@ class CardRenderer:
             win_y=scene.win_y,
             win_w=scene.win_w,
             win_h=scene.win_h,
+            snapshot_png=window_png,
         )
         next_wins = list(scene.background_windows) + [new_win]
         prev_counter = self.desktop_state.action_counter if self.desktop_state else 0
         return DesktopState(
             open_windows=next_wins,
-            waifu_x=final_waifu_x if final_waifu_x is not None else scene.waifu_anchor_x,
+            waifu_x=int(round(final_waifu_x)) if final_waifu_x is not None else scene.waifu_anchor_x,
             action_counter=prev_counter + 1,
+            waifu_facing=waifu_facing,
+            cursor_x=cursor_pos[0] if cursor_pos else None,
+            cursor_y=cursor_pos[1] if cursor_pos else None,
+            last_active=time.time(),
         )
 
-    def compose_desktop_frame(
+    def compose_desktop_layer(
         self,
         scene: DesktopScene,
         body_canvas: Image.Image,
@@ -980,42 +1069,28 @@ class CardRenderer:
         scroll_y: int = 0,
         scrollbar_hover: bool = False,
         scrollbar_pressed: bool = False,
-        cursor_pos: tuple[int, int] | None = None,
-        cursor_kind: str = "arrow",
         net_rx: bool = True,
         net_tx: bool = True,
-        waifu_pose: str = "idle",
-        waifu_bob_y: int = 0,
-        waifu_lean_x: int = 0,
-        waifu_speech: str | None = None,
-        waifu_x: int | None = None,
-        waifu_facing: str = "left",
-        waifu_tilt_deg: float = 0.0,
         show_active_window: bool = True,
         closing_window_visible: bool = False,
-        closing_window_active: bool = True,
+        closing_window_raised: bool = True,
         close_hovered: bool = False,
         close_pressed: bool = False,
         selected_icon_id: str | None = None,
         zoom_rect: tuple[int, int, int, int] | None = None,
     ) -> tuple[Image.Image, tuple[int, int, int, int] | None]:
-        """Compose a single 4:3 Windows XP desktop screen frame (before CRT bezel)."""
+        """Compose the desktop, windows and taskbar without the assistant or mouse cursor."""
         thumb_rect: tuple[int, int, int, int] | None = None
+        screen_img = (scene.base_desktop_img if show_active_window else scene.empty_desktop_img).copy()
+        draw = ImageDraw.Draw(screen_img)
+
+        closing = scene.window_to_close
+        open_wins = [
+            w for w in scene.initial_windows if w is not closing or (closing_window_visible and not show_active_window)
+        ]
+        active_win: DesktopWindowState | None = None
 
         if show_active_window:
-            screen_img = scene.base_desktop_img.copy()
-            draw = ImageDraw.Draw(screen_img)
-
-            if selected_icon_id and self.show_desktop_icons:
-                draw_xp_desktop_icons(
-                    draw,
-                    screen_h=scene.screen_h,
-                    taskbar_h=scene.taskbar_h,
-                    font_label=self.font_desktop_icon,
-                    col_cx=self.desktop_icon_cx,
-                    selected_id=selected_icon_id,
-                )
-
             clamped_scroll = max(0, min(scene.max_scroll, int(scroll_y)))
             view_crop = body_canvas.crop(
                 (0, clamped_scroll, scene.viewport_w, clamped_scroll + scene.viewport_h)
@@ -1038,9 +1113,6 @@ class CardRenderer:
                     bar_w=self.scrollbar_w,
                 )
         else:
-            screen_img = scene.empty_desktop_img.copy()
-            draw = ImageDraw.Draw(screen_img)
-
             if selected_icon_id and self.show_desktop_icons:
                 draw_xp_desktop_icons(
                     draw,
@@ -1051,76 +1123,77 @@ class CardRenderer:
                     selected_id=selected_icon_id,
                 )
 
-            n_bg = len(scene.background_windows)
-            for idx, bg_win in enumerate(scene.background_windows):
-                is_bg_active = (not closing_window_visible) and (idx == n_bg - 1) and (zoom_rect is None)
-                self._draw_snapshot_window(screen_img, draw, bg_win, active=is_bg_active)
-
-            if closing_window_visible and scene.window_to_close is not None:
+            z_order = list(open_wins)
+            if closing_window_visible and closing_window_raised and closing is not None:
+                z_order = [w for w in z_order if w is not closing] + [closing]
+            # Clicking a desktop icon takes the focus away from every window
+            if z_order and zoom_rect is None and not selected_icon_id:
+                active_win = z_order[-1]
+            for win in z_order:
+                is_closing = win is closing
                 self._draw_snapshot_window(
                     screen_img,
                     draw,
-                    scene.window_to_close,
-                    active=closing_window_active,
-                    close_hovered=close_hovered,
-                    close_pressed=close_pressed,
+                    win,
+                    active=win is active_win,
+                    close_hovered=close_hovered and is_closing,
+                    close_pressed=close_pressed and is_closing,
                 )
 
             if zoom_rect is not None:
                 draw_xp_window_zoom_outline(draw, zoom_rect, titlebar_h=min(24, self.titlebar_h))
 
-        # Draw Windows XP anime desktop waifu standing flush on top of the taskbar!
+        tabs = [(w.title, w.icon_kind, w is active_win) for w in open_wins]
+        if show_active_window:
+            tabs.append((self.card.title, scene.icon_kind, True))
+        self._draw_taskbar(screen_img, tabs, net_rx=net_rx, net_tx=net_tx)
+        return screen_img, thumb_rect
+
+    def compose_desktop_frame(
+        self,
+        scene: DesktopScene,
+        body_canvas: Image.Image,
+        *,
+        cursor_pos: tuple[int, int] | None = None,
+        cursor_kind: str = "arrow",
+        waifu_pose: str = "idle",
+        waifu_speech: str | None = None,
+        waifu_x: int | None = None,
+        waifu_facing: str = "left",
+        **layer_options: Any,
+    ) -> tuple[Image.Image, tuple[int, int, int, int] | None]:
+        """Compose one complete still frame (before the CRT bezel) with a settled waifu pose."""
+        screen_img, thumb_rect = self.compose_desktop_layer(scene, body_canvas, **layer_options)
         if scene.show_waifu:
-            eff_waifu_x = waifu_x if waifu_x is not None else scene.waifu_anchor_x
             draw_desktop_waifu(
                 screen_img,
                 pose=waifu_pose,
-                anchor_x=eff_waifu_x,
+                anchor_x=waifu_x if waifu_x is not None else scene.waifu_anchor_x,
                 bottom_y=scene.screen_h - scene.taskbar_h,
                 target_h=scene.waifu_height,
-                bob_y=waifu_bob_y,
-                lean_x=waifu_lean_x,
                 facing=waifu_facing,
-                tilt_deg=waifu_tilt_deg,
                 speech=waifu_speech,
                 font_speech=self.font_small_bold,
             )
-            draw = ImageDraw.Draw(screen_img)
-
-        taskbar_wins: list[tuple[str, str, bool]] = []
-        n_bg = len(scene.background_windows)
-        for idx, bg_win in enumerate(scene.background_windows):
-            is_bg_tab_active = (not show_active_window) and (not closing_window_visible) and (idx == n_bg - 1)
-            taskbar_wins.append((bg_win.title, bg_win.icon_kind, is_bg_tab_active))
-        if not show_active_window and closing_window_visible and scene.window_to_close is not None:
-            taskbar_wins.append(
-                (scene.window_to_close.title, scene.window_to_close.icon_kind, closing_window_active)
-            )
-        if show_active_window:
-            taskbar_wins.append((self.card.title, scene.icon_kind, True))
-
-        draw_xp_taskbar(
-            screen_img,
-            draw,
-            self.palette,
-            window_title=self.card.title,
-            icon_kind=scene.icon_kind,
-            font_start=self.font_start,
-            font_tab=self.font_taskbar,
-            font_clock=self.font_small,
-            taskbar_h=scene.taskbar_h,
-            net_rx=net_rx,
-            net_tx=net_tx,
-            windows=taskbar_wins,
-        )
-
         if cursor_pos is not None:
             draw_xp_cursor(screen_img, cursor_pos[0], cursor_pos[1], kind=cursor_kind)
-
         return screen_img, thumb_rect
+
+    def render_with_state(self) -> tuple[bytes, DesktopState]:
+        """Render the static PNG plus the desktop state it leaves behind."""
+        png, scene, body_canvas, cursor = self._render_static()
+        next_state = self.build_next_desktop_state(
+            scene,
+            window_png=self.capture_window_pixels(scene, body_canvas),
+            cursor_pos=cursor,
+        )
+        return png, next_state
 
     def render(self) -> bytes:
         """Render a static crisp 4:3 Windows XP CRT desktop PNG (first frame)."""
+        return self._render_static()[0]
+
+    def _render_static(self) -> tuple[bytes, DesktopScene, Image.Image, tuple[int, int]]:
         scene = self.build_scene()
         body_canvas, _ = self.render_body_canvas(scene, photo_index=0, cmd_cursor_on=True)
 
@@ -1129,7 +1202,7 @@ class CardRenderer:
             scene.win_x + int(scene.win_w * 0.78),
             scene.win_y + min(scene.win_h - 32, max(64, int(scene.win_h * 0.34))),
         )
-        default_pose = "work" if scene.icon_kind == "error" else "point"
+        default_pose = "sad" if scene.icon_kind == "error" else "point"
         default_speech = "Uuu... Virhe!" if scene.icon_kind == "error" else "Ole hyvä! UwU~"
         screen_img, _ = self.compose_desktop_frame(
             scene,
@@ -1145,7 +1218,7 @@ class CardRenderer:
 
         output = BytesIO()
         final_img.save(output, format="PNG", optimize=True)
-        return output.getvalue()
+        return output.getvalue(), scene, body_canvas, rest_cursor
 
     def _has_subheader(self) -> bool:
         return bool(self.card.subtitle or self.card.badge)

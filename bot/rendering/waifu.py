@@ -1,63 +1,32 @@
-"""Retro 2000s Windows XP OS-tan anime desktop assistant sprite & speech balloon renderer."""
+"""Desktop assistant compositing: rigged character, contact shadow and speech balloon.
+
+The character itself is drawn by ``waifu_rig`` (one frame) and animated by ``waifu_actor``
+(motion over time). Installations without readable sprite art simply render no character.
+"""
 
 from __future__ import annotations
 
-import functools
-from pathlib import Path
+from dataclasses import replace
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFont
 
 from bot.rendering.icons import sanitize_for_pil
+from bot.rendering.waifu_actor import static_rig_pose
+from bot.rendering.waifu_rig import WAIFU_ASSETS_DIR, RigPose, draw_rig, rig_available
 
-WAIFU_ASSETS_DIR = Path(__file__).resolve().parent / "assets" / "waifu"
+__all__ = [
+    "VALID_WAIFU_POSES",
+    "WAIFU_ASSETS_DIR",
+    "draw_desktop_waifu",
+    "draw_waifu_frame",
+    "draw_waifu_speech_balloon",
+]
 
-# Horizontal torso/head center fraction per pose so switching poses keeps her head steady!
-_POSE_ANCHOR_X: dict[str, float] = {
-    "idle": 0.50,
-    "point": 0.62,
-    "work": 0.64,
-    "happy": 0.55,
-    "shy": 0.52,
-    "walk": 0.50,
-    "ara": 0.53,
-}
-
+# Poses that have hand-drawn source art
 VALID_WAIFU_POSES: tuple[str, ...] = ("idle", "point", "work", "happy", "shy", "walk", "ara")
 
-
-@functools.lru_cache(maxsize=32)
-def _load_pose_sprite(pose: str, target_h: int, facing: str = "left") -> Image.Image | None:
-    """Load and resize a crisp RGBA waifu sprite pose (cached)."""
-    key = pose if pose in _POSE_ANCHOR_X else "idle"
-    path = WAIFU_ASSETS_DIR / f"{key}.png"
-    if not path.is_file():
-        return None
-    try:
-        with Image.open(path) as im:
-            rgba = im.convert("RGBA")
-            h = max(60, int(target_h))
-            w = max(1, int(round(rgba.width * (h / max(1, rgba.height)))))
-            if (rgba.width, rgba.height) != (w, h):
-                rgba = rgba.resize((w, h), Image.LANCZOS)
-            if facing == "right":
-                rgba = ImageOps.mirror(rgba)
-            return rgba
-    except Exception:
-        return None
-
-
-@functools.lru_cache(maxsize=32)
-def _make_drop_shadow(pose: str, target_h: int, facing: str = "left") -> Image.Image | None:
-    """Precompute a subtle translucent dark silhouette shadow for the given pose."""
-    sprite = _load_pose_sprite(pose, target_h, facing=facing)
-    if sprite is None:
-        return None
-    alpha = np.asarray(sprite.split()[-1], dtype=np.float32)
-    sh_a = np.clip(alpha * 0.28, 0, 255).astype(np.uint8)
-    shadow = Image.new("RGBA", sprite.size, (10, 18, 36, 255))
-    shadow.putalpha(Image.fromarray(sh_a, mode="L"))
-    return shadow
+Box = tuple[int, int, int, int]
 
 
 def _draw_rounded_balloon_mask(width: int, height: int, radius: int) -> Image.Image:
@@ -82,11 +51,14 @@ def draw_waifu_speech_balloon(
     text: str,
     font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
     max_w: int = 148,
-) -> None:
-    """Draw a classic Windows XP pale-yellow Microsoft Agent speech balloon above the waifu."""
+) -> Box | None:
+    """Draw a classic Windows XP pale-yellow Microsoft Agent speech balloon above the waifu.
+
+    Returns the touched rectangle, or None when there was nothing to say.
+    """
     clean = sanitize_for_pil(text).strip()
     if not clean:
-        return
+        return None
 
     probe = ImageDraw.Draw(img)
     pad_x = 9
@@ -121,8 +93,12 @@ def draw_waifu_speech_balloon(
     by = max(12, int(head_top_y - bh - tail_h - 4))
     tail_tip_x = max(bx + 14, min(bx + bw - 14, int(anchor_x)))
 
+    # Work on a small overlay around the balloon only
+    region = (bx - 2, by - 2, bx + bw + 6, by + bh + tail_h + 4)
+    bx, by, tail_tip_x = 2, 2, tail_tip_x - region[0]
+
     # Soft drop shadow + crisp pale-yellow #ffffe1 XP speech balloon
-    overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    overlay = Image.new("RGBA", (region[2] - region[0], region[3] - region[1]), (0, 0, 0, 0))
     od = ImageDraw.Draw(overlay)
 
     # Shadow
@@ -163,8 +139,60 @@ def draw_waifu_speech_balloon(
         od.text((tx, ty - lb[1]), ln, font=font, fill=(20, 20, 20, 255))
         ty += line_adv
 
-    blended = Image.alpha_composite(img.convert("RGBA"), overlay).convert(img.mode)
-    img.paste(blended)
+    _paste_rgba_clipped(img, overlay, region[0], region[1])
+    return region
+
+
+def _draw_contact_shadow(img: Image.Image, x: float, bottom_y: float, height: int, rig: RigPose) -> Box:
+    """Soft ellipse on the floor; shrinks and fades while she is in the air."""
+    lift = max(0.0, min(rig.far_foot.lift, rig.near_foot.lift))
+    fade = 1.0 / (1.0 + lift * 0.09)
+    spread = abs(rig.far_foot.x - rig.near_foot.x) * height / 318.0
+    half_w = max(8, int((height * 0.10 + spread * 0.45) * (0.65 + 0.35 * fade)))
+    half_h = max(3, int(height * 0.017))
+    u = np.linspace(-1.0, 1.0, half_w * 2, dtype=np.float32)[None, :]
+    v = np.linspace(-1.0, 1.0, half_h * 2, dtype=np.float32)[:, None]
+    alpha = np.clip(1.0 - (u * u + v * v), 0.0, 1.0) ** 0.8 * 120.0 * fade
+    shadow = Image.new("RGBA", (half_w * 2, half_h * 2), (6, 12, 30, 255))
+    shadow.putalpha(Image.fromarray(alpha.astype(np.uint8), mode="L"))
+    pos = (int(round(x)) - half_w, int(round(bottom_y)) - half_h)
+    _paste_rgba_clipped(img, shadow, *pos)
+    return pos[0], pos[1], pos[0] + half_w * 2, pos[1] + half_h * 2
+
+
+def draw_waifu_frame(
+    img: Image.Image,
+    rig: RigPose,
+    *,
+    x: float,
+    bottom_y: float,
+    height: int,
+    speech: str | None = None,
+    font_speech: ImageFont.FreeTypeFont | ImageFont.ImageFont | None = None,
+) -> Box | None:
+    """Composite one animated frame standing on ``bottom_y``. Returns the touched rectangle."""
+    if not rig_available():
+        return None
+    sprite, (ax, ay) = draw_rig(rig, height)
+    box = _draw_contact_shadow(img, x, bottom_y, height, rig)
+    dx, dy = int(round(x - ax)), int(round(bottom_y - ay))
+    _paste_rgba_clipped(img, sprite, dx, dy)
+    box = _union(box, (dx, dy, dx + sprite.width, dy + sprite.height))
+    if speech and font_speech is not None:
+        head_offset = -10.0 * height / 318.0 * rig.turn
+        head_top = bottom_y - height * rig.stretch + rig.body_drop * height / 318.0
+        # Off-screen entrances keep the balloon quiet until her head is visible
+        if -20 <= x <= img.width + 20:
+            balloon = draw_waifu_speech_balloon(
+                img, anchor_x=int(round(x + head_offset)), head_top_y=int(round(head_top)),
+                text=speech, font=font_speech,
+            )
+            box = _union(box, balloon) if balloon is not None else box
+    return box
+
+
+def _union(a: Box, b: Box) -> Box:
+    return min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])
 
 
 def draw_desktop_waifu(
@@ -173,7 +201,7 @@ def draw_desktop_waifu(
     pose: str = "idle",
     anchor_x: int,
     bottom_y: int,
-    target_h: int = 212,
+    target_h: int = 270,
     bob_y: int = 0,
     lean_x: int = 0,
     facing: str = "left",
@@ -181,53 +209,22 @@ def draw_desktop_waifu(
     speech: str | None = None,
     font_speech: ImageFont.FreeTypeFont | ImageFont.ImageFont | None = None,
 ) -> bool:
-    """Composite the animated Windows XP anime desktop waifu + optional speech balloon.
+    """Composite a settled (non-animated) pose, e.g. for static PNG cards.
 
-    Supports horizontal movement across the desktop, left/right facing, subtle stride
-    tilt, and a grounded drop shadow that responds to vertical hop height.
-    Returns True if the sprite was rendered cleanly, False if assets were missing.
+    Returns True if she was rendered, False if the art is missing.
     """
-    key = pose if pose in _POSE_ANCHOR_X else "idle"
-    face = "right" if facing == "right" else "left"
-    sprite = _load_pose_sprite(key, target_h, facing=face)
-    if sprite is None:
-        return False
-
-    shadow = _make_drop_shadow(key, target_h, facing=face)
-    if abs(tilt_deg) >= 0.25:
-        clamped_tilt = max(-8.0, min(8.0, float(tilt_deg)))
-        sprite = sprite.rotate(clamped_tilt, resample=Image.BICUBIC, expand=True)
-        if shadow is not None:
-            shadow = shadow.rotate(clamped_tilt, resample=Image.BICUBIC, expand=True)
-
-    sw, sh = sprite.size
-    base_frac = _POSE_ANCHOR_X.get(key, 0.50)
-    anchor_frac = (1.0 - base_frac) if face == "right" else base_frac
-    dx = int(round(anchor_x - sw * anchor_frac + lean_x))
-    dy = int(round(bottom_y - sh + bob_y))
-
-    # Clamp horizontally so she can walk anywhere on screen without clipping off either CRT edge
-    max_x = max(2, img.width - sw - 2)
-    dx = max(2, min(dx, max_x))
-
-    # Grounded contact shadow: stays closer to bottom_y when she hops up
-    if shadow is not None:
-        sh_dy = int(round(bottom_y - sh + max(-1, bob_y // 3)))
-        sh_dx = dx + (3 if face == "left" else -3)
-        _paste_rgba_clipped(img, shadow, sh_dx, sh_dy + 2)
-
-    _paste_rgba_clipped(img, sprite, dx, dy)
-
-    if speech and font_speech is not None:
-        head_cx = int(round(dx + sw * anchor_frac))
-        draw_waifu_speech_balloon(
-            img,
-            anchor_x=head_cx,
-            head_top_y=dy,
-            text=speech,
-            font=font_speech,
-        )
-    return True
+    rig = static_rig_pose(pose, facing=facing)
+    rig = replace(rig, lean=rig.lean + max(-8.0, min(8.0, float(tilt_deg))))
+    box = draw_waifu_frame(
+        img,
+        rig,
+        x=anchor_x + lean_x,
+        bottom_y=bottom_y + bob_y,
+        height=max(60, int(target_h)),
+        speech=speech,
+        font_speech=font_speech,
+    )
+    return box is not None
 
 
 def _paste_rgba_clipped(dest: Image.Image, src_rgba: Image.Image, dx: int, dy: int) -> None:

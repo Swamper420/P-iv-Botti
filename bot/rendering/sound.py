@@ -554,6 +554,9 @@ _WAIFU_EVENT_KINDS = frozenset(
 )
 
 
+_STRIDE_PX = 56.0  # on-screen distance between two footsteps
+
+
 def _screen_x_to_pan(cursor_pos: tuple[int, int] | None, screen_w: int) -> float:
     if cursor_pos is None or screen_w <= 0:
         return 0.0
@@ -596,7 +599,7 @@ def extract_sound_events(
     last_balloon_t = -1.0
     last_scroll_tick_t = -1.0
     last_hdd_scroll_t = -1.0
-    last_step_t = -1.0
+    walked_px = 0.0
     gallery_click_idx = 0
     scroll_voice_idx = 0
     point_voice_idx = 0
@@ -667,22 +670,21 @@ def extract_sound_events(
             events.append(SoundEvent(time_s=t + 0.125, kind="xp_nav_click", pan=pan_cur, gain=0.20))
             events.append(SoundEvent(time_s=t + 0.14, kind="hdd_seek", pan=-0.20, gain=0.08, duration_s=0.18))
 
-        # --- Soft waifu footstep taps while walking across the desktop ---
+        # --- Soft waifu footstep taps, one per stride of actual travel ---
         cur_wx = getattr(kf, "waifu_x", None)
         prev_wx = getattr(prev, "waifu_x", None) if prev is not None else None
-        if cur_wx is not None and prev_wx is not None and abs(cur_wx - prev_wx) >= 14:
-            if (t - last_step_t) >= 0.16:
+        if waifu_enabled and cur_wx is not None and prev_wx is not None:
+            walked_px += abs(cur_wx - prev_wx)
+            if walked_px >= _STRIDE_PX:
+                walked_px = 0.0
                 w_pan = _screen_x_to_pan((cur_wx, 0), screen_w)
                 events.append(SoundEvent(time_s=t, kind="scroll_tick", pan=w_pan, gain=0.055, pitch=1.35))
-                last_step_t = t
 
         # --- Picture & Fax Viewer click + voice reaction ---
         if kf.gallery_pressed and (prev is None or prev.gallery_pressed != kf.gallery_pressed):
             events.append(SoundEvent(time_s=t, kind="mouse_down", pan=pan_cur, gain=0.20))
             events.append(SoundEvent(time_s=t + 0.012, kind="xp_nav_click", pan=pan_cur, gain=0.18))
-            click_kind = ("waifu_hai", "waifu_nyaa", "waifu_ara", "waifu_mmm", "waifu_uwu")[
-                gallery_click_idx % 5
-            ]
+            click_kind = ("waifu_hai", "waifu_nyaa", "waifu_uwu")[gallery_click_idx % 3]
             gallery_click_idx += 1
             if _emit_waifu(t + 0.02, click_kind, gain=0.95, min_gap=0.38):
                 emitted_waifu = True
@@ -707,7 +709,7 @@ def extract_sound_events(
         if kf.scrollbar_pressed and (prev is None or not prev.scrollbar_pressed):
             events.append(SoundEvent(time_s=t, kind="mouse_down", pan=pan_cur, gain=0.18))
             last_scroll_tick_t = t - 0.04
-            scroll_kind = ("waifu_ehehe", "waifu_mmm", "waifu_nyaa")[scroll_voice_idx % 3]
+            scroll_kind = ("waifu_ehehe", "waifu_nyaa")[scroll_voice_idx % 2]
             scroll_voice_idx += 1
             if _emit_waifu(t + 0.05, scroll_kind, gain=0.94, min_gap=0.55):
                 emitted_waifu = True
@@ -752,24 +754,10 @@ def extract_sound_events(
         # --- Waifu presenting poses ---
         elif (
             prev is not None
-            and kf.waifu_pose == "ara"
-            and prev.waifu_pose != "ara"
-        ):
-            if _emit_waifu(t + 0.04, "waifu_ara", gain=0.98, min_gap=0.50):
-                emitted_waifu = True
-        elif (
-            prev is not None
-            and kf.waifu_pose == "shy"
-            and prev.waifu_pose != "shy"
-        ):
-            if _emit_waifu(t + 0.04, "waifu_mmm", gain=0.96, min_gap=0.50):
-                emitted_waifu = True
-        elif (
-            prev is not None
             and kf.waifu_pose == "point"
             and prev.waifu_pose != "point"
         ):
-            p_kind = ("waifu_ara", "waifu_nyaa", "waifu_owo", "waifu_mmm")[point_voice_idx % 4]
+            p_kind = ("waifu_nyaa", "waifu_owo")[point_voice_idx % 2]
             point_voice_idx += 1
             if _emit_waifu(t + 0.04, p_kind, gain=0.96, min_gap=0.55):
                 emitted_waifu = True

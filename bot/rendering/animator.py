@@ -5,11 +5,16 @@ Choreographs realistic Windows XP desktop interactions:
 - Clicking through multi-image galleries in Windows Picture & Fax Viewer
 - Grabbing and dragging the Luna vertical scrollbar through long content
 - Subtle living desktop details (blinking system tray network monitors & cmd cursor)
+
+Keyframes describe the desktop and *what* the assistant does. Between them every output
+frame is simulated by ``WaifuActor``, so she keeps breathing, blinking and settling even
+while the desktop itself holds still.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
 from io import BytesIO
 import logging
 import math
@@ -25,9 +30,17 @@ from bot.rendering.desktop_state import DesktopState, app_display_name
 from bot.rendering.engine import CardRenderer, DesktopScene
 from bot.rendering.models import XP_THEME, Card, Theme
 from bot.rendering.sound import SAMPLE_RATE, build_xp_soundtrack_wav
-from bot.rendering.xp_chrome import get_xp_window_close_rect
+from bot.rendering.waifu import draw_waifu_frame
+from bot.rendering.waifu_actor import STEP_DT, WaifuActor, plan_walk
+from bot.rendering.xp_chrome import draw_xp_cursor, get_xp_window_close_rect
 
 LOGGER = logging.getLogger(__name__)
+
+# How long the chat must have been quiet before she greets / has fallen asleep
+AWAY_GREETING_S = 10 * 60
+AWAY_SLEEP_S = 3 * 60 * 60
+_GIF_WALK_MS = 90
+_GIF_HOLD_MS = 240
 
 
 @dataclass(frozen=True)
@@ -57,15 +70,12 @@ class _Keyframe:
     net_tx: bool = True
     cmd_cursor_on: bool = True
     waifu_pose: str = "idle"
-    waifu_bob_y: int = 0
-    waifu_lean_x: int = 0
     waifu_speech: str | None = None
     waifu_x: int | None = None
     waifu_facing: str = "left"
-    waifu_tilt_deg: float = 0.0
     show_active_window: bool = True
     closing_window_visible: bool = False
-    closing_window_active: bool = True
+    closing_window_raised: bool = True
     close_hovered: bool = False
     close_pressed: bool = False
     selected_icon_id: str | None = None
@@ -133,7 +143,6 @@ def _add_cursor_glide(
         pos = _cursor_arc(p0, p1, t)
         kind = end_kind if i == steps else start_kind
         tick = tick_offset + i
-        bob = -2 if (i % 4 in (1, 2)) else 0
         frames.append(
             _Keyframe(
                 duration_ms=step_ms,
@@ -145,8 +154,6 @@ def _add_cursor_glide(
                 net_tx=(tick % 2 == 0),
                 cmd_cursor_on=(tick % 2 == 0),
                 waifu_pose=waifu_pose,
-                waifu_bob_y=bob,
-                waifu_lean_x=-4 if waifu_pose == "work" else 0,
                 waifu_speech=waifu_speech,
             )
         )
@@ -169,8 +176,6 @@ def _add_scroll_drag(
         sy = int(round(start_y + (end_y - start_y) * e))
         pos = _scrollbar_thumb_center(scene, sy)
         tick = tick_offset + i
-        bob = -2 if (i % 4 in (1, 2)) else 0
-        lean = -5 - (1 if (i % 3 == 0) else 0)
         frames.append(
             _Keyframe(
                 duration_ms=step_ms,
@@ -184,8 +189,6 @@ def _add_scroll_drag(
                 net_tx=(tick % 3 != 0),
                 cmd_cursor_on=(tick % 2 == 0),
                 waifu_pose="work",
-                waifu_bob_y=bob,
-                waifu_lean_x=lean,
                 waifu_speech=waifu_speech,
             )
         )
@@ -207,70 +210,76 @@ def _lerp_rect(
 
 def _add_waifu_walk(
     frames: list[_Keyframe],
+    scene: DesktopScene,
     *,
     wx0: int,
     wx1: int,
     p0: tuple[int, int],
     p1: tuple[int, int],
-    steps: int,
-    step_ms: int,
-    show_active_window: bool = False,
-    closing_window_visible: bool = False,
-    closing_window_active: bool = True,
-    selected_icon_id: str | None = None,
-    scroll_y: int = 0,
-    photo_index: int = 0,
+    smooth_video: bool,
     end_facing: str = "left",
     end_pose: str = "point",
     end_kind: str = "arrow",
     waifu_speech: str | None = None,
     tick_offset: int = 0,
+    **desktop: object,
 ) -> None:
-    """Choreograph the waifu walking smoothly across the screen with stride bob & tilt."""
-    dx = wx1 - wx0
-    move_facing = "right" if dx > 10 else "left"
-    step_cycles = max(1.0, abs(dx) / 72.0)
-    for i in range(1, steps + 1):
-        t = i / steps
-        e = _ease_in_out(t)
-        wx = int(round(wx0 + dx * e))
-        pos = _cursor_arc(p0, p1, t)
-        is_last = i == steps
-        if is_last or abs(dx) < 8:
-            facing = end_facing
-            bob = 0
-            tilt = 0.0
-            pose = end_pose
-        else:
-            facing = move_facing
-            phase = t * step_cycles * math.pi
-            bob = -int(round(abs(math.sin(phase)) * 5.0))
-            tilt = math.sin(phase * 2.0) * 2.4
-            pose = "walk" if (i % 2 == 1) else "idle"
+    """Walk her to ``wx1`` at a natural pace, moving the cursor as she arrives."""
+    step_ms = 42 if smooth_video else _GIF_WALK_MS
+    glide = 11 if smooth_video else 5
+    path = [float(wx1)]
+    if scene.show_waifu and abs(wx1 - wx0) >= 6:
+        dt = STEP_DT if smooth_video else step_ms / 1000.0
+        path = plan_walk(wx0, wx1, dt, height=scene.waifu_height)
+    path += [float(wx1)] * max(0, glide - len(path))
+    total = len(path)
+    travel_facing = "right" if wx1 > wx0 else "left"
+    for i, wx in enumerate(path, start=1):
+        arrived = abs(wx - wx1) < 5.0
         tick = tick_offset + i
         frames.append(
             _Keyframe(
                 duration_ms=step_ms,
-                scroll_y=scroll_y,
-                photo_index=photo_index,
-                cursor_pos=pos,
-                cursor_kind=end_kind if is_last else "arrow",
-                net_rx=(tick % 3 != 0),
-                net_tx=(tick % 2 == 0),
-                cmd_cursor_on=(tick % 2 == 0),
-                waifu_pose=pose,
-                waifu_bob_y=bob,
-                waifu_lean_x=-2 if pose == "work" else 0,
+                cursor_pos=_cursor_arc(p0, p1, (i - (total - glide)) / glide),
+                cursor_kind=end_kind if i == total else "arrow",
+                net_rx=(tick % 12 < 8),
+                net_tx=(tick % 8 < 4),
+                cmd_cursor_on=(tick % 24 < 12),
+                waifu_pose=end_pose if arrived else "walk",
                 waifu_speech=waifu_speech,
-                waifu_x=wx,
-                waifu_facing=facing,
-                waifu_tilt_deg=tilt,
-                show_active_window=show_active_window,
-                closing_window_visible=closing_window_visible,
-                closing_window_active=closing_window_active,
-                selected_icon_id=selected_icon_id,
+                waifu_x=int(round(wx)),
+                waifu_facing=end_facing if arrived else travel_facing,
+                **desktop,
             )
         )
+
+
+def _add_opening(
+    frames: list[_Keyframe],
+    scene: DesktopScene,
+    cursor: tuple[int, int],
+    desktop_state: DesktopState | None,
+) -> None:
+    """Pick up the desktop exactly where the previous video left it."""
+    if desktop_state is None or desktop_state.waifu_x is None:
+        return
+    base = _Keyframe(
+        duration_ms=300,
+        cursor_pos=cursor,
+        waifu_x=scene.initial_waifu_x,
+        waifu_facing=desktop_state.waifu_facing,
+        show_active_window=False,
+        closing_window_visible=scene.window_to_close is not None,
+        closing_window_raised=False,
+    )
+    away = desktop_state.seconds_away()
+    if scene.show_waifu and away is not None and away >= AWAY_SLEEP_S:
+        frames.append(replace(base, duration_ms=1300, waifu_pose="sleep", waifu_speech="Zzz..."))
+        frames.append(replace(base, duration_ms=800, waifu_pose="startled", waifu_speech="Oho! Hereillä ollaan!"))
+    elif scene.show_waifu and away is not None and away >= AWAY_GREETING_S:
+        frames.append(replace(base, duration_ms=1000, waifu_pose="wave", waifu_speech="Moi taas!"))
+    else:
+        frames.append(base)
 
 
 def _add_program_launch_intro(
@@ -279,117 +288,98 @@ def _add_program_launch_intro(
     rest_pos: tuple[int, int],
     *,
     smooth_video: bool,
+    desktop_state: DesktopState | None,
 ) -> None:
     """Choreograph closing any old window, clicking the command's desktop icon, and launching it."""
     if not scene.icon_rects or scene.app_id not in scene.icon_rects:
         return
 
-    step_ms = 42 if smooth_video else 65
-    walk_steps = 8 if smooth_video else 4
     cur_wx = scene.initial_waifu_x
     cur_cursor = rest_pos
+    if desktop_state is not None and desktop_state.cursor_pos is not None:
+        cx, cy = desktop_state.cursor_pos
+        cur_cursor = (max(2, min(scene.screen_w - 4, cx)), max(2, min(scene.screen_h - 4, cy)))
+    if desktop_state is None or desktop_state.waifu_x is None:
+        # First time on this desktop: she walks in from outside the screen
+        cur_wx = scene.screen_w + scene.waifu_height // 4
+    _add_opening(frames, scene, cur_cursor, desktop_state)
 
-    # 1. If an old window must be closed first, walk near it and click its red [X] button!
+    # 1. If an old window must be closed first, bring it to front and click its red [X] button!
     if scene.window_to_close is not None:
         w_old = scene.window_to_close
+        if scene.closing_tab_rect is not None:
+            tx0, ty0, tx1, ty1 = scene.closing_tab_rect
+            tab_pt = ((tx0 + tx1) // 2, (ty0 + ty1) // 2)
+            _add_waifu_walk(
+                frames,
+                scene,
+                wx0=cur_wx,
+                wx1=cur_wx,
+                p0=cur_cursor,
+                p1=tab_pt,
+                smooth_video=smooth_video,
+                end_pose="work",
+                waifu_speech="Missä se ikkuna on...",
+                show_active_window=False,
+                closing_window_visible=True,
+                closing_window_raised=False,
+            )
+            cur_cursor = tab_pt
+            frames.append(
+                _Keyframe(
+                    duration_ms=260,
+                    cursor_pos=tab_pt,
+                    waifu_pose="work",
+                    waifu_x=cur_wx,
+                    waifu_speech="Tuossa!",
+                    show_active_window=False,
+                    closing_window_visible=True,
+                )
+            )
         close_rect = get_xp_window_close_rect(
             w_old.win_x, w_old.win_y, w_old.win_w, titlebar_h=30, border_w=3
         )
         close_pt = ((close_rect[0] + close_rect[2]) // 2, (close_rect[1] + close_rect[3]) // 2)
-        frames.append(
-            _Keyframe(
-                duration_ms=320,
-                cursor_pos=cur_cursor,
-                waifu_pose="idle",
-                waifu_x=cur_wx,
-                waifu_facing="left",
-                waifu_speech="Suljetaan vanha~",
-                show_active_window=False,
-                closing_window_visible=True,
-                closing_window_active=True,
-            )
-        )
         near_close_wx = max(140, min(scene.screen_w - 54, w_old.win_x + w_old.win_w + 34))
         _add_waifu_walk(
             frames,
+            scene,
             wx0=cur_wx,
             wx1=near_close_wx,
             p0=cur_cursor,
             p1=close_pt,
-            steps=walk_steps,
-            step_ms=step_ms,
-            show_active_window=False,
-            closing_window_visible=True,
-            closing_window_active=True,
-            end_facing="left",
+            smooth_video=smooth_video,
             end_pose="work",
-            end_kind="hand",
+            end_kind="arrow",
             waifu_speech="Suljetaan vanha~",
             tick_offset=1,
+            show_active_window=False,
+            closing_window_visible=True,
         )
         cur_wx = near_close_wx
         cur_cursor = close_pt
 
-        # Hover & press [X]
-        frames.append(
-            _Keyframe(
-                duration_ms=110,
-                cursor_pos=close_pt,
-                cursor_kind="hand",
-                waifu_pose="work",
-                waifu_lean_x=-3,
-                waifu_x=cur_wx,
-                waifu_speech="Klik!",
-                show_active_window=False,
-                closing_window_visible=True,
-                closing_window_active=True,
-                close_hovered=True,
-            )
+        # Hover & press [X], then the window is simply gone
+        hover = _Keyframe(
+            duration_ms=140,
+            cursor_pos=close_pt,
+            waifu_pose="work",
+            waifu_x=cur_wx,
+            waifu_speech="Klik!",
+            show_active_window=False,
+            closing_window_visible=True,
+            close_hovered=True,
         )
+        frames.append(hover)
+        frames.append(replace(hover, duration_ms=110, close_hovered=False, close_pressed=True))
         frames.append(
-            _Keyframe(
-                duration_ms=110,
-                cursor_pos=(close_pt[0] + 1, close_pt[1] + 1),
-                cursor_kind="hand",
-                waifu_pose="work",
-                waifu_bob_y=-2,
-                waifu_lean_x=-5,
-                waifu_x=cur_wx,
-                waifu_speech="Klik!",
-                show_active_window=False,
-                closing_window_visible=True,
-                closing_window_active=True,
-                close_pressed=True,
-            )
-        )
-        # Quick XP wireframe shrink toward taskbar
-        old_rect = (w_old.win_x, w_old.win_y, w_old.win_x + w_old.win_w, w_old.win_y + w_old.win_h)
-        taskbar_target = (140, scene.screen_h - scene.taskbar_h, 240, scene.screen_h - 4)
-        for z_idx in (1, 2):
-            frames.append(
-                _Keyframe(
-                    duration_ms=50,
-                    cursor_pos=close_pt,
-                    waifu_pose="idle",
-                    waifu_x=cur_wx,
-                    waifu_speech="Noin~",
-                    show_active_window=False,
-                    closing_window_visible=False,
-                    zoom_rect=_lerp_rect(old_rect, taskbar_target, z_idx / 3.0),
-                )
-            )
-    elif scene.background_windows:
-        # An old window is open and we're going to open the new app on top of it!
-        frames.append(
-            _Keyframe(
-                duration_ms=340,
-                cursor_pos=cur_cursor,
-                waifu_pose="ara",
-                waifu_x=cur_wx,
-                waifu_facing="left",
-                waifu_speech="Ara~ Avataan päälle!",
-                show_active_window=False,
+            replace(
+                hover,
+                duration_ms=220,
+                close_hovered=False,
                 closing_window_visible=False,
+                waifu_pose="idle",
+                waifu_speech="Noin~",
             )
         )
 
@@ -401,91 +391,60 @@ def _add_program_launch_intro(
 
     _add_waifu_walk(
         frames,
+        scene,
         wx0=cur_wx,
         wx1=walk_icon_wx,
         p0=cur_cursor,
         p1=icon_pt,
-        steps=walk_steps + 2,
-        step_ms=step_ms,
-        show_active_window=False,
-        closing_window_visible=False,
-        end_facing="left",
+        smooth_video=smooth_video,
         end_pose="point",
-        end_kind="hand",
         waifu_speech=f"Avataan {app_label}!",
         tick_offset=12,
+        show_active_window=False,
     )
     cur_wx = walk_icon_wx
 
     # Select icon + double-click
-    frames.append(
-        _Keyframe(
-            duration_ms=120,
-            cursor_pos=icon_pt,
-            cursor_kind="hand",
-            waifu_pose="point",
-            waifu_bob_y=-2,
-            waifu_x=cur_wx,
-            waifu_facing="left",
-            waifu_speech=f"Avataan {app_label}!",
-            show_active_window=False,
-            selected_icon_id=scene.app_id,
-        )
+    select = _Keyframe(
+        duration_ms=230,
+        cursor_pos=icon_pt,
+        waifu_pose="point",
+        waifu_x=cur_wx,
+        waifu_speech=f"Avataan {app_label}!",
+        show_active_window=False,
+        selected_icon_id=scene.app_id,
     )
+    frames.append(select)
     frames.append(
-        _Keyframe(
-            duration_ms=110,
-            cursor_pos=(icon_pt[0] + 1, icon_pt[1] + 1),
-            cursor_kind="hand",
-            waifu_pose="work",
-            waifu_bob_y=-3,
-            waifu_lean_x=-3,
-            waifu_x=cur_wx,
-            waifu_facing="left",
-            waifu_speech="Klik-klik~!",
-            show_active_window=False,
-            selected_icon_id=scene.app_id,
-        )
+        replace(select, duration_ms=110, cursor_pos=(icon_pt[0] + 1, icon_pt[1] + 1), waifu_speech="Klik-klik~!")
     )
 
     # 3. Classic Windows XP wireframe zoom-open from desktop icon to target window!
     win_rect = (scene.win_x, scene.win_y, scene.win_x + scene.win_w, scene.win_y + scene.win_h)
-    zoom_steps = 3
+    zoom_steps = 5 if smooth_video else 3
     for zi in range(1, zoom_steps + 1):
-        frac = zi / (zoom_steps + 1)
-        wx_step = int(round(cur_wx + (scene.waifu_anchor_x - cur_wx) * (frac * 0.35)))
         frames.append(
-            _Keyframe(
-                duration_ms=48,
-                cursor_pos=icon_pt,
-                cursor_kind="arrow",
-                waifu_pose="idle",
-                waifu_bob_y=-2 if zi % 2 else 0,
-                waifu_x=wx_step,
-                waifu_facing="right" if scene.waifu_anchor_x > cur_wx + 10 else "left",
-                waifu_speech="UwU~",
-                show_active_window=False,
-                selected_icon_id=scene.app_id,
-                zoom_rect=_lerp_rect((ix0, iy0, ix1, iy1), win_rect, frac),
+            replace(
+                select,
+                duration_ms=42 if smooth_video else 60,
+                waifu_speech="Klik-klik~!",
+                zoom_rect=_lerp_rect((ix0, iy0, ix1, iy1), win_rect, zi / (zoom_steps + 1)),
             )
         )
-    mid_wx = int(round(cur_wx + (scene.waifu_anchor_x - cur_wx) * 0.35))
 
-    # 4. Window pops open! Waifu walks smoothly back to her presentation spot on the right
+    # 4. Window pops open! Waifu walks back to her presentation spot on the right
     _add_waifu_walk(
         frames,
-        wx0=mid_wx,
+        scene,
+        wx0=cur_wx,
         wx1=scene.waifu_anchor_x,
         p0=icon_pt,
         p1=rest_pos,
-        steps=walk_steps,
-        step_ms=step_ms,
-        show_active_window=True,
-        end_facing="left",
+        smooth_video=smooth_video,
         end_pose="idle",
-        end_kind="arrow",
-        waifu_speech="UwU! Katsotaan!",
+        waifu_speech="Katsotaan!",
         tick_offset=30,
+        scroll_y=0,
     )
 
 
@@ -494,6 +453,7 @@ def _build_storyboard(
     gallery_rects: dict[str, tuple[int, int, int, int]],
     *,
     smooth_video: bool = False,
+    desktop_state: DesktopState | None = None,
 ) -> list[_Keyframe]:
     """Build a natural, readable keyframe sequence for the given 4:3 Windows XP desktop scene.
 
@@ -514,7 +474,9 @@ def _build_storyboard(
         scene.win_y + min(scene.win_h - 36, max(72, int(scene.win_h * 0.30))),
     )
 
-    _add_program_launch_intro(frames, scene, rest_pos, smooth_video=smooth_video)
+    _add_program_launch_intro(
+        frames, scene, rest_pos, smooth_video=smooth_video, desktop_state=desktop_state
+    )
 
     has_gallery = scene.gallery_count >= 2 and "next" in gallery_rects
 
@@ -574,7 +536,6 @@ def _build_storyboard(
                     net_rx=True,
                     net_tx=True,
                     waifu_pose="work",
-                    waifu_lean_x=-4,
                     waifu_speech="Klikataan~",
                 )
             )
@@ -589,8 +550,6 @@ def _build_storyboard(
                     net_rx=False,
                     net_tx=True,
                     waifu_pose="work",
-                    waifu_bob_y=-3,
-                    waifu_lean_x=-6,
                     waifu_speech="Hai! Klik~",
                 )
             )
@@ -606,7 +565,6 @@ def _build_storyboard(
                     net_rx=True,
                     net_tx=(next_idx % 2 == 0),
                     waifu_pose="point",
-                    waifu_bob_y=-1,
                     waifu_speech=f"{photo_tag} {next_idx + 1}/{scene.gallery_count}!",
                 )
             )
@@ -642,7 +600,6 @@ def _build_storyboard(
                     net_rx=True,
                     net_tx=True,
                     waifu_pose="work",
-                    waifu_lean_x=-5,
                     waifu_speech="Vieritetään...",
                 )
             )
@@ -675,7 +632,6 @@ def _build_storyboard(
                         net_rx=True,
                         net_tx=False,
                         waifu_pose="happy" if s == stops else "point",
-                        waifu_bob_y=-1,
                         waifu_speech="Valmis! UwU~" if s == stops else "OwO Katso!",
                     )
                 )
@@ -746,7 +702,6 @@ def _build_storyboard(
                 net_tx=True,
                 cmd_cursor_on=False,
                 waifu_pose="point",
-                waifu_bob_y=-1,
                 waifu_speech="Nyaa~ Loput!",
             )
         )
@@ -775,7 +730,6 @@ def _build_storyboard(
                 net_tx=True,
                 cmd_cursor_on=True,
                 waifu_pose="work",
-                waifu_lean_x=-5,
                 waifu_speech="Ehehe~ Vieritän!",
             )
         )
@@ -809,7 +763,6 @@ def _build_storyboard(
                     net_tx=False,
                     cmd_cursor_on=True,
                     waifu_pose="happy" if is_last else "point",
-                    waifu_bob_y=-1,
                     waifu_speech="Valmis! UwU~" if is_last else "OwO Katso!",
                 )
             )
@@ -824,7 +777,6 @@ def _build_storyboard(
                     net_tx=True,
                     cmd_cursor_on=False,
                     waifu_pose="happy" if is_last else "idle",
-                    waifu_bob_y=0,
                     waifu_speech="Valmis! UwU~" if is_last else "OwO Katso!",
                 )
             )
@@ -866,8 +818,7 @@ def _build_storyboard(
             net_rx=True,
             net_tx=False,
             cmd_cursor_on=True,
-            waifu_pose="work",
-            waifu_lean_x=-3,
+            waifu_pose="sad" if is_err else "work",
             waifu_speech="Uuu... Virhe!" if is_err else "UwU! Hetkinen...",
         )
     )
@@ -885,19 +836,19 @@ def _build_storyboard(
     )
     if is_err:
         idle_states = (
-            (650, True, True, True, "work", 0, "Uuu... Virhe!"),
-            (650, False, True, False, "idle", -1, "Uuu... Virhe!"),
-            (650, True, False, True, "work", 0, "OwO? Kokeile taas!"),
-            (650, False, False, False, "idle", -1, "OwO? Kokeile taas!"),
+            (650, True, True, True, "sad", "Uuu... Virhe!"),
+            (650, False, True, False, "sad", "Uuu... Virhe!"),
+            (650, True, False, True, "work", "Kokeile uudestaan!"),
+            (650, False, False, False, "idle", "Kokeile uudestaan!"),
         )
     else:
         idle_states = (
-            (650, True, True, True, "point", -1, "Nyaa~ Ole hyvä!"),
-            (650, False, True, False, "ara", 0, "Ara~ Katsohan~"),
-            (650, True, False, True, "shy", -2, "Mmh~ UwU..."),
-            (650, False, False, False, "happy", 0, "Valmis! UwU~"),
+            (750, True, True, True, "point", "Nyaa~ Ole hyvä!"),
+            (650, False, True, False, "point", "Nyaa~ Ole hyvä!"),
+            (1100, True, False, True, "happy", "Valmis! UwU~"),
+            (700, False, False, False, "idle", "Valmis! UwU~"),
         )
-    for dur, rx, tx, cmd_on, w_pose, w_bob, w_speech in idle_states:
+    for dur, rx, tx, cmd_on, w_pose, w_speech in idle_states:
         frames.append(
             _Keyframe(
                 duration_ms=dur,
@@ -906,7 +857,6 @@ def _build_storyboard(
                 net_tx=tx,
                 cmd_cursor_on=cmd_on,
                 waifu_pose=w_pose,
-                waifu_bob_y=w_bob,
                 waifu_speech=w_speech,
             )
         )
@@ -990,6 +940,202 @@ def _quantize_frames_clean(
     return p_frames
 
 
+class _FramePainter:
+    """Turns keyframes into finished output frames.
+
+    The desktop layer is only recomposed when the desktop itself changes; otherwise just the
+    area around the assistant and the cursor is redrawn and re-shaded by the CRT.
+    """
+
+    def __init__(
+        self,
+        renderer: CardRenderer,
+        scene: DesktopScene,
+        body0: Image.Image,
+        desktop_state: DesktopState | None,
+        first_keyframe: _Keyframe,
+        *,
+        dt: float = STEP_DT,
+    ) -> None:
+        self.renderer = renderer
+        self.scene = scene
+        self.dt = dt
+        self._bodies: dict[tuple[int, str | None, str | None, bool], Image.Image] = {
+            (0, None, None, True): body0
+        }
+        self._compositor = CRTCompositor(scene.geo) if scene.crt_enabled else None
+        self._layer_key: _Keyframe | None = None
+        self._layer: Image.Image | None = None
+        self._layer_out: Image.Image | None = None
+        self.bottom_y = scene.screen_h - scene.taskbar_h
+        self.actor: WaifuActor | None = None
+        if scene.show_waifu:
+            start_x = first_keyframe.waifu_x
+            self.actor = WaifuActor(
+                start_x if start_x is not None else scene.waifu_anchor_x,
+                height=scene.waifu_height,
+                bottom_y=self.bottom_y,
+                facing=first_keyframe.waifu_facing,
+                pose=first_keyframe.waifu_pose if first_keyframe.waifu_pose != "walk" else "idle",
+                seed=desktop_state.action_counter if desktop_state else 0,
+            )
+
+    def body_for(self, kf: _Keyframe) -> Image.Image:
+        cmd_key = kf.cmd_cursor_on if self.scene.has_code_block else True
+        key = (kf.photo_index, kf.gallery_hover, kf.gallery_pressed, cmd_key)
+        body = self._bodies.get(key)
+        if body is None:
+            body, _ = self.renderer.render_body_canvas(
+                self.scene,
+                photo_index=kf.photo_index,
+                hover_target=kf.gallery_hover,
+                pressed_target=kf.gallery_pressed,
+                cmd_cursor_on=cmd_key,
+            )
+            self._bodies[key] = body
+        return body
+
+    def _update_layer(self, kf: _Keyframe) -> None:
+        # Everything that does not change the desktop layer is blanked out of the cache key
+        key = replace(
+            kf, duration_ms=0, cursor_pos=None, cursor_kind="arrow", waifu_pose="", waifu_speech=None,
+            waifu_x=None, waifu_facing="",
+            cmd_cursor_on=kf.cmd_cursor_on if self.scene.has_code_block else True,
+        )
+        if key == self._layer_key:
+            return
+        self._layer, _ = self.renderer.compose_desktop_layer(
+            self.scene,
+            self.body_for(kf),
+            scroll_y=kf.scroll_y,
+            scrollbar_hover=kf.scrollbar_hover,
+            scrollbar_pressed=kf.scrollbar_pressed,
+            net_rx=kf.net_rx,
+            net_tx=kf.net_tx,
+            show_active_window=kf.show_active_window,
+            closing_window_visible=kf.closing_window_visible,
+            closing_window_raised=kf.closing_window_raised,
+            close_hovered=kf.close_hovered,
+            close_pressed=kf.close_pressed,
+            selected_icon_id=kf.selected_icon_id,
+            zoom_rect=kf.zoom_rect,
+        )
+        self._layer_out = (
+            self._compositor.composite_frame(self._layer) if self._compositor is not None else self._layer
+        )
+        self._layer_key = key
+
+    def paint(self, kf: _Keyframe) -> Image.Image:
+        """Compose the current simulation state on top of the desktop described by ``kf``."""
+        self._update_layer(kf)
+        assert self._layer is not None and self._layer_out is not None
+        screen = self._layer.copy()
+        touched: list[tuple[int, int, int, int]] = []
+        if self.actor is not None:
+            box = draw_waifu_frame(
+                screen,
+                self.actor.rig,
+                x=self.actor.x,
+                bottom_y=self.bottom_y,
+                height=self.scene.waifu_height,
+                speech=kf.waifu_speech,
+                font_speech=self.renderer.font_small_bold,
+            )
+            if box is not None:
+                touched.append(box)
+        if kf.cursor_pos is not None:
+            cx, cy = kf.cursor_pos
+            draw_xp_cursor(screen, cx, cy, kind=kf.cursor_kind)
+            touched.append((cx - 24, cy - 24, cx + 40, cy + 40))
+        if self._compositor is None:
+            return screen
+        out = self._layer_out.copy()
+        for box in touched:
+            self._compositor.update_region(out, screen, box)
+        return out
+
+    def _target_x(self, kf: _Keyframe) -> float:
+        return float(kf.waifu_x if kf.waifu_x is not None else self.scene.waifu_anchor_x)
+
+    def frames(self, kf: _Keyframe, count: int, *, last_only: bool = False) -> Iterator[Image.Image]:
+        """Simulate ``count`` output frames of ``kf``. Unchanged frames repeat the same object."""
+        previous: Image.Image | None = None
+        start_x = self.actor.x if self.actor is not None else 0.0
+        for i in range(1, count + 1):
+            if self.actor is not None:
+                self.actor.step(
+                    x=start_x + (self._target_x(kf) - start_x) * i / count,
+                    facing=kf.waifu_facing,
+                    pose=kf.waifu_pose,
+                    speech=kf.waifu_speech,
+                    look_at=kf.cursor_pos,
+                    dt=self.dt,
+                )
+            if last_only and i < count:
+                continue
+            # Calm moments are drawn "on twos" like hand-drawn animation; action on ones
+            still = self.actor is None or (not self.actor.is_moving and i % 2 == 0)
+            if previous is None or not still:
+                previous = self.paint(kf)
+            yield previous
+
+
+def _prepare_performance(
+    card: Card,
+    theme: Theme,
+    *,
+    smooth_video: bool,
+    desktop_state: DesktopState | None,
+    dt: float = STEP_DT,
+) -> tuple[CardRenderer, DesktopScene, list[_Keyframe], _FramePainter]:
+    renderer = CardRenderer(card, theme, desktop_state=desktop_state)
+    scene = renderer.build_scene()
+    body0, gallery_rects = renderer.render_body_canvas(scene, photo_index=0, cmd_cursor_on=True)
+    keyframes = _build_storyboard(
+        scene, gallery_rects, smooth_video=smooth_video, desktop_state=desktop_state
+    )
+    if not smooth_video and scene.show_waifu:
+        keyframes = _split_long_holds(keyframes, _GIF_HOLD_MS)
+    painter = _FramePainter(renderer, scene, body0, desktop_state, keyframes[0], dt=dt)
+    return renderer, scene, keyframes, painter
+
+
+def _split_long_holds(keyframes: list[_Keyframe], max_ms: int) -> list[_Keyframe]:
+    """Cut long holds into pieces so she stays alive in keyframe-based formats (GIF)."""
+    out: list[_Keyframe] = []
+    for kf in keyframes:
+        parts = max(1, math.ceil(kf.duration_ms / max_ms))
+        base = kf.duration_ms // parts
+        out += [replace(kf, duration_ms=base)] * (parts - 1)
+        out.append(replace(kf, duration_ms=kf.duration_ms - base * (parts - 1)))
+    return out
+
+
+def _state_after(
+    renderer: CardRenderer, scene: DesktopScene, painter: _FramePainter, last: _Keyframe
+) -> DesktopState:
+    """Desktop state matching the final frame the chat saw."""
+    return renderer.build_next_desktop_state(
+        scene,
+        final_waifu_x=last.waifu_x,
+        window_png=renderer.capture_window_pixels(scene, painter.body_for(last), scroll_y=last.scroll_y),
+        waifu_facing=last.waifu_facing,
+        cursor_pos=last.cursor_pos,
+    )
+
+
+def _paint_keyframes(
+    painter: _FramePainter, keyframes: list[_Keyframe]
+) -> tuple[list[Image.Image], list[int]]:
+    """One image per keyframe, with the simulation still running at full rate in between."""
+    durations = [max(40, int(kf.duration_ms)) for kf in keyframes]
+    images = [
+        next(painter.frames(kf, max(1, round(ms / 1000.0 / STEP_DT)), last_only=True))
+        for kf, ms in zip(keyframes, durations)
+    ]
+    return images, durations
+
+
 def _render_rgb_keyframes_with_renderer(
     card: Card,
     theme: Theme,
@@ -997,65 +1143,11 @@ def _render_rgb_keyframes_with_renderer(
     smooth_video: bool = False,
     desktop_state: DesktopState | None = None,
 ) -> tuple[CardRenderer, DesktopScene, list[_Keyframe], list[Image.Image], list[int]]:
-    """Render all storyboard keyframes as crisp 24-bit RGB images + durations (ms)."""
-    renderer = CardRenderer(card, theme, desktop_state=desktop_state)
-    scene = renderer.build_scene()
-
-    body_cache: dict[tuple[int, str | None, str | None, bool], Image.Image] = {}
-    body0, gallery_rects = renderer.render_body_canvas(
-        scene, photo_index=0, cmd_cursor_on=True
+    """Render one 24-bit RGB image per storyboard keyframe + durations (ms)."""
+    renderer, scene, keyframes, painter = _prepare_performance(
+        card, theme, smooth_video=smooth_video, desktop_state=desktop_state
     )
-    body_cache[(0, None, None, True)] = body0
-
-    keyframes = _build_storyboard(scene, gallery_rects, smooth_video=smooth_video)
-    compositor = CRTCompositor(scene.geo) if scene.crt_enabled else None
-
-    rgb_frames: list[Image.Image] = []
-    durations: list[int] = []
-
-    for kf in keyframes:
-        cmd_key = kf.cmd_cursor_on if scene.has_code_block else True
-        cache_key = (kf.photo_index, kf.gallery_hover, kf.gallery_pressed, cmd_key)
-        body = body_cache.get(cache_key)
-        if body is None:
-            body, _ = renderer.render_body_canvas(
-                scene,
-                photo_index=kf.photo_index,
-                hover_target=kf.gallery_hover,
-                pressed_target=kf.gallery_pressed,
-                cmd_cursor_on=cmd_key,
-            )
-            body_cache[cache_key] = body
-
-        screen_img, _ = renderer.compose_desktop_frame(
-            scene,
-            body,
-            scroll_y=kf.scroll_y,
-            scrollbar_hover=kf.scrollbar_hover,
-            scrollbar_pressed=kf.scrollbar_pressed,
-            cursor_pos=kf.cursor_pos,
-            cursor_kind=kf.cursor_kind,
-            net_rx=kf.net_rx,
-            net_tx=kf.net_tx,
-            waifu_pose=kf.waifu_pose,
-            waifu_bob_y=kf.waifu_bob_y,
-            waifu_lean_x=kf.waifu_lean_x,
-            waifu_speech=kf.waifu_speech,
-            waifu_x=kf.waifu_x,
-            waifu_facing=kf.waifu_facing,
-            waifu_tilt_deg=kf.waifu_tilt_deg,
-            show_active_window=kf.show_active_window,
-            closing_window_visible=kf.closing_window_visible,
-            closing_window_active=kf.closing_window_active,
-            close_hovered=kf.close_hovered,
-            close_pressed=kf.close_pressed,
-            selected_icon_id=kf.selected_icon_id,
-            zoom_rect=kf.zoom_rect,
-        )
-        frame_rgb = compositor.composite_frame(screen_img) if compositor is not None else screen_img
-        rgb_frames.append(frame_rgb)
-        durations.append(max(40, int(kf.duration_ms)))
-
+    rgb_frames, durations = _paint_keyframes(painter, keyframes)
     return renderer, scene, keyframes, rgb_frames, durations
 
 
@@ -1066,7 +1158,7 @@ def _render_rgb_keyframes(
     smooth_video: bool = False,
     desktop_state: DesktopState | None = None,
 ) -> tuple[DesktopScene, list[_Keyframe], list[Image.Image], list[int]]:
-    """Render all storyboard keyframes as crisp 24-bit RGB images + durations (ms)."""
+    """Render one 24-bit RGB image per storyboard keyframe + durations (ms)."""
     _renderer, scene, keyframes, rgb_frames, durations = _render_rgb_keyframes_with_renderer(
         card, theme, smooth_video=smooth_video, desktop_state=desktop_state
     )
@@ -1109,14 +1201,12 @@ def render_card_video(
         raise RuntimeError("ffmpeg binary not found for MP4 video rendering")
 
     eff_fps = max(12, min(60, int(fps)))
-    renderer, scene, keyframes, rgb_frames, durations = _render_rgb_keyframes_with_renderer(
-        card, theme, smooth_video=True, desktop_state=desktop_state
+    renderer, scene, keyframes, painter = _prepare_performance(
+        card, theme, smooth_video=True, desktop_state=desktop_state, dt=1.0 / eff_fps
     )
-    if not rgb_frames:
-        raise RuntimeError("No frames generated for video")
-
-    first = _ensure_even_rgb(rgb_frames[0])
-    w, h = first.size
+    durations = [max(40, int(kf.duration_ms)) for kf in keyframes]
+    total_size = (scene.geo.total_w, scene.geo.total_h) if scene.crt_enabled else (scene.screen_w, scene.screen_h)
+    w, h = (side - side % 2 for side in total_size)
 
     # Precompute exact per-keyframe output frame repeats so audio aligns to 0ms drift
     repeats = [max(1, int(round(dur_ms * eff_fps / 1000.0))) for dur_ms in durations]
@@ -1214,10 +1304,14 @@ def render_card_video(
         ) as proc:
             assert proc.stdin is not None
             try:
-                for idx, (frame, repeat) in enumerate(zip(rgb_frames, repeats)):
-                    im = first if idx == 0 else _ensure_even_rgb(frame)
-                    raw = im.convert("RGB").tobytes()
-                    for _ in range(repeat):
+                # Frames are streamed: a whole video of raw frames would not fit in memory
+                last_frame: Image.Image | None = None
+                raw = b""
+                for kf, repeat in zip(keyframes, repeats):
+                    for frame in painter.frames(kf, repeat):
+                        if frame is not last_frame:
+                            raw = _ensure_even_rgb(frame).convert("RGB").tobytes()
+                            last_frame = frame
                         proc.stdin.write(raw)
             except BrokenPipeError:
                 pass
@@ -1235,8 +1329,7 @@ def render_card_video(
 
         mp4_bytes = Path(out_path).read_bytes()
 
-    final_wx = keyframes[-1].waifu_x if keyframes and keyframes[-1].waifu_x is not None else scene.waifu_anchor_x
-    next_state = renderer.build_next_desktop_state(scene, final_waifu_x=final_wx)
+    next_state = _state_after(renderer, scene, painter, keyframes[-1])
     duration_sec = max(1, int(round(total_out_frames / eff_fps)))
     return RenderedVideo(
         data=mp4_bytes,
@@ -1277,9 +1370,20 @@ def render_card_gif(
     desktop_state: DesktopState | None = None,
 ) -> bytes:
     """Render a Card as an animated 4:3 Windows XP Luna desktop inside a CRT monitor (GIF bytes)."""
-    scene, _keyframes, rgb_frames, durations = _render_rgb_keyframes(
+    return render_card_animation(card, theme, desktop_state=desktop_state).data
+
+
+def render_card_animation(
+    card: Card,
+    theme: Theme = XP_THEME,
+    *,
+    desktop_state: DesktopState | None = None,
+) -> RenderedVideo:
+    """Render the GIF version together with the desktop state it leaves behind."""
+    renderer, scene, keyframes, painter = _prepare_performance(
         card, theme, smooth_video=False, desktop_state=desktop_state
     )
+    rgb_frames, durations = _paint_keyframes(painter, keyframes)
 
     # Quantize all frames against one shared palette so the static CRT bezel stays rock-solid
     # with zero dither shimmer and tiny delta-optimized GIF file size!
@@ -1299,4 +1403,27 @@ def render_card_gif(
         loop=0,
         optimize=True,
     )
-    return out.getvalue()
+    return RenderedVideo(
+        data=out.getvalue(),
+        width=rgb_frames[0].width,
+        height=rgb_frames[0].height,
+        duration=max(1, round(sum(durations) / 1000.0)),
+        mime_type="image/gif",
+        next_desktop_state=_state_after(renderer, scene, painter, keyframes[-1]),
+    )
+
+
+def render_card_still(
+    card: Card,
+    theme: Theme = XP_THEME,
+    *,
+    desktop_state: DesktopState | None = None,
+) -> RenderedVideo:
+    """Render the static PNG version together with the desktop state it leaves behind."""
+    renderer = CardRenderer(card, theme, desktop_state=desktop_state)
+    data, next_state = renderer.render_with_state()
+    with Image.open(BytesIO(data)) as im:
+        width, height = im.size
+    return RenderedVideo(
+        data=data, width=width, height=height, duration=0, mime_type="image/png", next_desktop_state=next_state
+    )

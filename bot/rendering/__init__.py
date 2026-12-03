@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from bot.rendering.animator import (
     RenderedVideo,
+    render_card_animation,
     render_card_gif,
     render_card_mp4,
+    render_card_still,
     render_card_video,
 )
 from bot.rendering.crt_monitor import (
@@ -105,8 +107,10 @@ __all__ = [
     "extract_sound_events",
     "load_desktop_state",
     "render_card",
+    "render_card_animation",
     "render_card_gif",
     "render_card_mp4",
+    "render_card_still",
     "render_card_video",
     "render_table_card",
     "render_text_card",

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from io import BytesIO
+import json
 from pathlib import Path
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -14,10 +17,15 @@ from bot.rendering import (
     Theme,
     draw_desktop_waifu,
     load_desktop_state,
+    render_card_still,
     render_card_video,
     save_desktop_state,
 )
-from bot.rendering.animator import _render_rgb_keyframes_with_renderer
+from bot.rendering.animator import (
+    _prepare_performance,
+    _render_rgb_keyframes_with_renderer,
+    _state_after,
+)
 from bot.rendering.desktop_state import (
     extract_card_summary_lines,
     plan_desktop_transition,
@@ -162,6 +170,107 @@ class DesktopPersistenceTests(unittest.TestCase):
         self.assertIn("mumble", {kf.selected_icon_id for kf in kfs3 if kf.selected_icon_id})
         state3 = renderer3.build_next_desktop_state(scene3, final_waifu_x=kfs3[-1].waifu_x)
         self.assertEqual([w.app_id for w in state3.open_windows], ["weather", "mumble"])
+
+    def test_next_video_starts_exactly_where_the_previous_one_ended(self) -> None:
+        theme = Theme(sound_enabled=False)
+        long_card = Card(title="Helsinki, FI", footer="Sää").add_text("\n".join(f"rivi {i}" for i in range(40)))
+        renderer, scene, kfs, painter = _prepare_performance(
+            long_card, theme, smooth_video=False, desktop_state=None
+        )
+        last = kfs[-1]
+        end_layer, _ = renderer.compose_desktop_layer(scene, painter.body_for(last), scroll_y=last.scroll_y)
+        state = _state_after(renderer, scene, painter, last)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "desktop_state.json"
+            save_desktop_state(1, state, state_path=path)
+            self.assertNotIn("snapshot_png", path.read_text(encoding="utf-8"))
+            restored = load_desktop_state(1, state_path=path)
+
+        mumble = Card(title="Mumble").add_text("2 käyttäjää")
+        renderer2, scene2, kfs2, painter2 = _prepare_performance(
+            mumble, theme, smooth_video=False, desktop_state=restored
+        )
+        first = kfs2[0]
+        start_layer, _ = renderer2.compose_desktop_layer(
+            scene2, painter2.body_for(first), show_active_window=False, net_rx=True, net_tx=True
+        )
+        # Everything above the taskbar (its clock may tick over) is pixel-identical
+        box = (0, 0, scene.screen_w, scene.screen_h - scene.taskbar_h)
+        self.assertEqual(end_layer.crop(box).tobytes(), start_layer.crop(box).tobytes())
+        self.assertEqual(first.cursor_pos, last.cursor_pos)
+        self.assertEqual(first.waifu_x, scene.waifu_anchor_x)
+
+    def test_closed_windows_leave_no_snapshot_files_and_chats_stay_separate(self) -> None:
+        def window(color: str) -> DesktopWindowState:
+            buf = BytesIO()
+            Image.new("RGB", (20, 20), color).save(buf, format="PNG")
+            return DesktopWindowState(app_id="app", title=color, snapshot_png=buf.getvalue())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "desktop_state.json"
+            folder = Path(tmp) / "desktop_snapshots"
+            save_desktop_state(1, DesktopState(open_windows=[window("red"), window("blue")]), state_path=path)
+            save_desktop_state(2, DesktopState(open_windows=[window("red")]), state_path=path)
+            self.assertEqual(len(list(folder.iterdir())), 3)
+            save_desktop_state(1, DesktopState(open_windows=[window("blue")]), state_path=path)
+            self.assertEqual(len(list(folder.iterdir())), 2)
+            self.assertIsNotNone(load_desktop_state(2, state_path=path).open_windows[0].snapshot_png)
+
+    def test_damaged_state_is_tolerated(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "desktop_state.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "5": {
+                            "waifu_x": "abc",
+                            "action_counter": [],
+                            "last_active": "eilen",
+                            "open_windows": [
+                                {"app_id": "mine", "win_x": None, "snapshot_file": "../../.env", "summary_lines": 3}
+                            ],
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            state = load_desktop_state(5, state_path=path)
+        self.assertIsNone(state.waifu_x)
+        self.assertIsNone(state.open_windows[0].snapshot_file)
+        # An unreadable snapshot falls back to the text summary instead of failing the reply
+        state.open_windows[0].snapshot_png = b"not a png"
+        render_card_still(Card(title="Mumble").add_text("x"), desktop_state=state)
+
+    def test_covered_window_is_raised_from_taskbar_before_closing(self) -> None:
+        state = DesktopState(
+            open_windows=[
+                DesktopWindowState(app_id="weather", title="Helsinki", icon_kind="weather"),
+                DesktopWindowState(app_id="mine", title="Minecraft", icon_kind="mine"),
+            ],
+            waifu_x=780,
+        )
+        _r, scene, kfs, _p = _prepare_performance(
+            Card(title="Helsinki, FI", footer="Sää").add_text("-1"), Theme(), smooth_video=False, desktop_state=state
+        )
+        self.assertIsNotNone(scene.closing_tab_rect)
+        raised_at = next(i for i, k in enumerate(kfs) if k.closing_window_visible and k.closing_window_raised)
+        x0, y0, x1, y1 = scene.closing_tab_rect
+        cx, cy = kfs[raised_at].cursor_pos
+        self.assertTrue(x0 <= cx <= x1 and y0 <= cy <= y1)
+        self.assertGreater(next(i for i, k in enumerate(kfs) if k.close_pressed), raised_at)
+
+    def test_assistant_reacts_to_how_long_the_chat_was_away(self) -> None:
+        def opening_poses(seconds: float) -> list[str]:
+            state = DesktopState(waifu_x=780, last_active=time.time() - seconds)
+            kfs = _prepare_performance(
+                Card(title="Mumble").add_text("x"), Theme(), smooth_video=True, desktop_state=state
+            )[2]
+            return [k.waifu_pose for k in kfs[:2]]
+
+        self.assertEqual(opening_poses(5)[0], "idle")
+        self.assertEqual(opening_poses(3600)[0], "wave")
+        self.assertEqual(opening_poses(86400), ["sleep", "startled"])
 
 
 if __name__ == "__main__":

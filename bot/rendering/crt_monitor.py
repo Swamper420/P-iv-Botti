@@ -1178,25 +1178,44 @@ class CRTCompositor:
         )
         self._aperture_bg = np.asarray(crop_bezel, dtype=np.float32)
         self._screen_mod = _crt_screen_modulation(geo.screen_w, geo.screen_h)
+        # Glass overlay + tube blend folded into one gain and one offset per pixel
+        self._gain = ((1.0 - self._glass_alpha) * self._tube_alpha).astype(np.float32)
+        self._offset = (
+            self._glass_rgb * self._glass_alpha * self._tube_alpha
+            + self._aperture_bg * (1.0 - self._tube_alpha)
+        ).astype(np.float32)
+
+    def _shade(self, pixels: Image.Image, box: tuple[int, int, int, int]) -> Image.Image:
+        x0, y0, x1, y1 = box
+        area = np.s_[y0:y1, x0:x1]
+        arr = np.asarray(pixels.convert("RGB"), dtype=np.float32) * self._screen_mod[area]
+        np.clip(arr, 0.0, 255.0, out=arr)
+        arr *= self._gain[area]
+        arr += self._offset[area]
+        np.clip(arr, 0.0, 255.0, out=arr)
+        return Image.fromarray(arr.astype(np.uint8), mode="RGB")
 
     def composite_frame(self, screen_img: Image.Image) -> Image.Image:
-        """Composite one screen frame into the cached CRT monitor in ~8ms."""
+        """Composite one full screen frame into the cached CRT monitor."""
         geo = self.geo
         if screen_img.size != (geo.screen_w, geo.screen_h):
             screen_img = screen_img.resize((geo.screen_w, geo.screen_h), Image.LANCZOS)
-
-        arr = np.asarray(screen_img.convert("RGB"), dtype=np.float32)
-        # Apply CRT scanlines, vignette, and phosphor warmth
-        arr = np.clip(arr * self._screen_mod, 0.0, 255.0)
-        # Apply curved-glass inner shadow and specular glare overlay
-        arr = arr * (1.0 - self._glass_alpha) + self._glass_rgb * self._glass_alpha
-        # Blend softly into curved tube aperture corners
-        arr = self._aperture_bg * (1.0 - self._tube_alpha) + arr * self._tube_alpha
-        np.clip(arr, 0.0, 255.0, out=arr)
-
         out = self._base_bezel.copy()
-        out.paste(Image.fromarray(arr.astype(np.uint8), mode="RGB"), (geo.screen_x, geo.screen_y))
+        shaded = self._shade(screen_img, (0, 0, geo.screen_w, geo.screen_h))
+        out.paste(shaded, (geo.screen_x, geo.screen_y))
         return out
+
+    def update_region(
+        self, frame: Image.Image, screen_img: Image.Image, box: tuple[int, int, int, int]
+    ) -> None:
+        """Re-composite only ``box`` (screen px) of ``screen_img`` into an existing frame."""
+        geo = self.geo
+        x0, y0 = max(0, box[0]), max(0, box[1])
+        x1, y1 = min(geo.screen_w, box[2]), min(geo.screen_h, box[3])
+        if x1 <= x0 or y1 <= y0:
+            return
+        region = (x0, y0, x1, y1)
+        frame.paste(self._shade(screen_img.crop(region), region), (geo.screen_x + x0, geo.screen_y + y0))
 
 
 def composite_into_crt(screen_img: Image.Image, geo: CRTGeometry) -> Image.Image:

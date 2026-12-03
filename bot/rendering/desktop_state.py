@@ -1,9 +1,17 @@
-"""Persistent Windows XP desktop window & waifu state across bot commands."""
+"""Persistent Windows XP desktop across bot commands.
+
+Every chat owns one desktop. Its JSON record keeps open windows (position, z-order), the
+mouse cursor and the assistant; the real pixels of each window's client area are stored as
+PNG files next to it, so a window left open shows exactly what it showed before.
+"""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import hashlib
+import logging
 from pathlib import Path
+import re
 import threading
 import time
 from typing import Any
@@ -26,8 +34,12 @@ from bot.rendering.models import (
 )
 from bot.storage import load_json_data, save_json_data
 
+LOGGER = logging.getLogger(__name__)
+
 DEFAULT_DESKTOP_STATE_PATH = Path("storage/desktop_state.json")
 MAX_OPEN_WINDOWS = 3
+SNAPSHOT_DIR_NAME = "desktop_snapshots"
+_SNAPSHOT_NAME = re.compile(r"[0-9a-f]{12}_[0-9a-f]{16}\.png")
 
 _STATE_LOCK = threading.Lock()
 
@@ -51,6 +63,25 @@ def app_display_name(app_id: str) -> str:
     }.get(app_id, "P-iv-Botti")
 
 
+def _as_int(value: Any, default: int) -> int:
+    """Tolerant int parsing so one damaged field never breaks a whole desktop."""
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _as_optional_int(value: Any) -> int | None:
+    return int(value) if isinstance(value, (int, float)) and abs(value) < 1e6 else None
+
+
+def _as_float(value: Any, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
 @dataclass
 class DesktopWindowState:
     """Serializable snapshot of an open Windows XP program window on the desktop."""
@@ -68,6 +99,8 @@ class DesktopWindowState:
     win_w: int = 640
     win_h: int = 340
     opened_at: float = 0.0
+    snapshot_file: str | None = None
+    snapshot_png: bytes | None = field(default=None, repr=False)  # lives in its own file, not in JSON
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -84,10 +117,13 @@ class DesktopWindowState:
             "win_w": int(self.win_w),
             "win_h": int(self.win_h),
             "opened_at": float(self.opened_at),
+            "snapshot_file": self.snapshot_file,
         }
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> DesktopWindowState:
+        snapshot = raw.get("snapshot_file")
+        lines = raw.get("summary_lines")
         return cls(
             app_id=str(raw.get("app_id") or "app"),
             title=str(raw.get("title") or "P-iv-Botti"),
@@ -96,28 +132,49 @@ class DesktopWindowState:
             badge_text=raw.get("badge_text"),
             badge_color=raw.get("badge_color"),
             footer=raw.get("footer"),
-            summary_lines=[str(x) for x in (raw.get("summary_lines") or [])][:10],
-            win_x=int(raw.get("win_x", 74)),
-            win_y=int(raw.get("win_y", 14)),
-            win_w=int(raw.get("win_w", 640)),
-            win_h=int(raw.get("win_h", 340)),
-            opened_at=float(raw.get("opened_at", 0.0)),
+            summary_lines=[str(x) for x in lines][:10] if isinstance(lines, list) else [],
+            win_x=_as_int(raw.get("win_x"), 74),
+            win_y=_as_int(raw.get("win_y"), 14),
+            win_w=_as_int(raw.get("win_w"), 640),
+            win_h=_as_int(raw.get("win_h"), 340),
+            opened_at=_as_float(raw.get("opened_at")),
+            snapshot_file=snapshot if isinstance(snapshot, str) and _SNAPSHOT_NAME.fullmatch(snapshot) else None,
         )
 
 
 @dataclass
 class DesktopState:
-    """Per-chat persistent Windows XP desktop state (open windows & waifu position)."""
+    """Everything that stays the same on a chat's desktop between two commands."""
 
     open_windows: list[DesktopWindowState] = field(default_factory=list)
     waifu_x: int | None = None
     action_counter: int = 0
+    waifu_facing: str = "left"
+    cursor_x: int | None = None
+    cursor_y: int | None = None
+    last_active: float = 0.0
+
+    @property
+    def cursor_pos(self) -> tuple[int, int] | None:
+        if self.cursor_x is None or self.cursor_y is None:
+            return None
+        return self.cursor_x, self.cursor_y
+
+    def seconds_away(self, now: float | None = None) -> float | None:
+        """Seconds since the desktop was last used, or None when it never was."""
+        if self.last_active <= 0.0:
+            return None
+        return max(0.0, (time.time() if now is None else now) - self.last_active)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "open_windows": [w.to_dict() for w in self.open_windows[-MAX_OPEN_WINDOWS:]],
             "waifu_x": int(self.waifu_x) if self.waifu_x is not None else None,
             "action_counter": int(self.action_counter),
+            "waifu_facing": self.waifu_facing,
+            "cursor_x": self.cursor_x,
+            "cursor_y": self.cursor_y,
+            "last_active": float(self.last_active),
         }
 
     @classmethod
@@ -130,11 +187,14 @@ class DesktopState:
             for item in raw_wins[-MAX_OPEN_WINDOWS:]:
                 if isinstance(item, dict):
                     wins.append(DesktopWindowState.from_dict(item))
-        wx = raw.get("waifu_x")
         return cls(
             open_windows=wins,
-            waifu_x=int(wx) if isinstance(wx, (int, float)) else None,
-            action_counter=int(raw.get("action_counter", 0) or 0),
+            waifu_x=_as_optional_int(raw.get("waifu_x")),
+            action_counter=_as_int(raw.get("action_counter"), 0),
+            waifu_facing="right" if raw.get("waifu_facing") == "right" else "left",
+            cursor_x=_as_optional_int(raw.get("cursor_x")),
+            cursor_y=_as_optional_int(raw.get("cursor_y")),
+            last_active=_as_float(raw.get("last_active")),
         )
 
 
@@ -244,6 +304,7 @@ def build_window_state_from_card(
     win_y: int,
     win_w: int,
     win_h: int,
+    snapshot_png: bytes | None = None,
 ) -> DesktopWindowState:
     """Create a persistent DesktopWindowState snapshot for a newly opened Card."""
     badge_text = card.badge.text if card.badge else None
@@ -266,20 +327,51 @@ def build_window_state_from_card(
         win_w=win_w,
         win_h=win_h,
         opened_at=time.time(),
+        snapshot_png=snapshot_png,
     )
+
+
+def _chat_key(chat_id: str | int | None) -> str:
+    return str(chat_id) if chat_id is not None else "default"
+
+
+def _snapshot_prefix(key: str) -> str:
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]
 
 
 def load_desktop_state(
     chat_id: str | int | None = None,
     state_path: Path = DEFAULT_DESKTOP_STATE_PATH,
 ) -> DesktopState:
-    """Load persistent DesktopState for ``chat_id`` (thread-safe)."""
-    key = str(chat_id) if chat_id is not None else "default"
+    """Load the persistent desktop of ``chat_id`` including window pixels (thread-safe)."""
     with _STATE_LOCK:
         all_data = load_json_data(state_path, default_factory=dict)
         if not isinstance(all_data, dict):
             return DesktopState()
-        return DesktopState.from_dict(all_data.get(key))
+        state = DesktopState.from_dict(all_data.get(_chat_key(chat_id)))
+        for win in state.open_windows:
+            if win.snapshot_file is None:
+                continue
+            try:
+                win.snapshot_png = (state_path.parent / SNAPSHOT_DIR_NAME / win.snapshot_file).read_bytes()
+            except OSError as exc:
+                LOGGER.warning("Desktop window snapshot unavailable (%s); using text summary.", exc)
+        return state
+
+
+def _write_snapshots(directory: Path, prefix: str, state: DesktopState) -> None:
+    for win in state.open_windows:
+        if win.snapshot_png is None:
+            win.snapshot_file = None
+            continue
+        digest = hashlib.sha256(win.snapshot_png).hexdigest()[:16]
+        win.snapshot_file = f"{prefix}_{digest}.png"
+        target = directory / win.snapshot_file
+        if not target.exists():
+            directory.mkdir(parents=True, exist_ok=True)
+            temp = target.with_suffix(".tmp")
+            temp.write_bytes(win.snapshot_png)
+            temp.replace(target)
 
 
 def save_desktop_state(
@@ -287,11 +379,23 @@ def save_desktop_state(
     state: DesktopState,
     state_path: Path = DEFAULT_DESKTOP_STATE_PATH,
 ) -> None:
-    """Persist DesktopState for ``chat_id`` atomically (thread-safe)."""
-    key = str(chat_id) if chat_id is not None else "default"
+    """Persist the desktop of ``chat_id`` (thread-safe).
+
+    Window pixels are written before the JSON that refers to them and closed windows'
+    pixels are removed after it, so an interrupted save never leaves a broken desktop.
+    """
+    key = _chat_key(chat_id)
+    prefix = _snapshot_prefix(key)
+    directory = state_path.parent / SNAPSHOT_DIR_NAME
     with _STATE_LOCK:
+        state.open_windows = state.open_windows[-MAX_OPEN_WINDOWS:]
+        _write_snapshots(directory, prefix, state)
         all_data = load_json_data(state_path, default_factory=dict)
         if not isinstance(all_data, dict):
             all_data = {}
         all_data[key] = state.to_dict()
         save_json_data(state_path, all_data)
+        in_use = {win.snapshot_file for win in state.open_windows}
+        for old in directory.glob(f"{prefix}_*"):
+            if old.name not in in_use:
+                old.unlink(missing_ok=True)

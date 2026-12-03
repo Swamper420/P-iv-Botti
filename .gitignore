@@ -211,6 +211,7 @@ __marimo__/
 
 # Storage data files
 storage/*.json
+storage/desktop_snapshots/
 !storage/.gitkeep
 storage/niilo/*
 !storage/niilo/.gitkeep

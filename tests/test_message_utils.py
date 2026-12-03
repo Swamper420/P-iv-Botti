@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import asyncio
+from pathlib import Path
+import tempfile
+
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -10,9 +14,51 @@ from bot.commands.message_utils import (
     split_message,
 )
 from bot.rendering import Card, Theme
+from bot.rendering.desktop_state import DesktopState, load_desktop_state, save_desktop_state
 
 
 class MessageUtilsTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        # Never touch the real storage/ from tests
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.state_path = Path(tmp.name) / "desktop_state.json"
+        for name, func in (("load_desktop_state", load_desktop_state), ("save_desktop_state", save_desktop_state)):
+            patcher = patch(
+                f"bot.commands.message_utils.{name}",
+                side_effect=lambda *args, _func=func: _func(*args, state_path=self.state_path),
+            )
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def _chat_update(chat_id: int = 7) -> MagicMock:
+        update = MagicMock()
+        update.effective_chat.id = chat_id
+        update.effective_message.reply_photo = AsyncMock()
+        update.effective_message.reply_text = AsyncMock()
+        return update
+
+    async def test_static_cards_share_one_desktop_and_parallel_commands_queue_up(self) -> None:
+        update = self._chat_update()
+        theme = Theme(animated=False)
+        await asyncio.gather(
+            reply_with_card(update, Card(title="Minecraft Palvelimet").add_text("a"), theme=theme),
+            reply_with_card(update, Card(title="Mumble").add_text("b"), theme=theme),
+        )
+        state = load_desktop_state("7", state_path=self.state_path)
+        self.assertEqual({w.app_id for w in state.open_windows}, {"mine", "mumble"})
+        self.assertEqual(state.action_counter, 2)
+
+    async def test_desktop_is_not_advanced_when_upload_fails(self) -> None:
+        update = self._chat_update()
+        update.effective_message.reply_photo = AsyncMock(side_effect=RuntimeError("timeout"))
+        await reply_with_card(
+            update, Card(title="Mumble").add_text("b"), theme=Theme(animated=False), fallback_text="teksti"
+        )
+        update.effective_message.reply_text.assert_awaited_once()
+        self.assertEqual(load_desktop_state("7", state_path=self.state_path), DesktopState())
+
     def test_split_message_under_limit(self) -> None:
         self.assertEqual(split_message("hello", 5), ["hello"])
 
