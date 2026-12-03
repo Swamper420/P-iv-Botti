@@ -382,6 +382,20 @@ def _add_program_launch_intro(
                 waifu_speech="Noin~",
             )
         )
+    elif scene.background_windows:
+        # An old window is open and we're going to open the new app on top of it!
+        frames.append(
+            _Keyframe(
+                duration_ms=340,
+                cursor_pos=cur_cursor,
+                waifu_pose="ara",
+                waifu_x=cur_wx,
+                waifu_facing="left",
+                waifu_speech="Ara~ Avataan päälle!",
+                show_active_window=False,
+                closing_window_visible=False,
+            )
+        )
 
     # 2. Walk over toward the command's desktop app icon and double-click it!
     ix0, iy0, ix1, iy1 = scene.icon_rects[scene.app_id]
@@ -843,10 +857,10 @@ def _build_storyboard(
         )
     else:
         idle_states = (
-            (750, True, True, True, "point", "Nyaa~ Ole hyvä!"),
-            (650, False, True, False, "point", "Nyaa~ Ole hyvä!"),
-            (1100, True, False, True, "happy", "Valmis! UwU~"),
-            (700, False, False, False, "idle", "Valmis! UwU~"),
+            (650, True, True, True, "point", "Nyaa~ Ole hyvä!"),
+            (650, False, True, False, "ara", "Ara~ Katsohan~"),
+            (650, True, False, True, "shy", "Mmh~ UwU..."),
+            (650, False, False, False, "happy", "Valmis! UwU~"),
         )
     for dur, rx, tx, cmd_on, w_pose, w_speech in idle_states:
         frames.append(

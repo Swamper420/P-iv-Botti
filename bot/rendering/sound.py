@@ -684,7 +684,9 @@ def extract_sound_events(
         if kf.gallery_pressed and (prev is None or prev.gallery_pressed != kf.gallery_pressed):
             events.append(SoundEvent(time_s=t, kind="mouse_down", pan=pan_cur, gain=0.20))
             events.append(SoundEvent(time_s=t + 0.012, kind="xp_nav_click", pan=pan_cur, gain=0.18))
-            click_kind = ("waifu_hai", "waifu_nyaa", "waifu_uwu")[gallery_click_idx % 3]
+            click_kind = ("waifu_hai", "waifu_nyaa", "waifu_ara", "waifu_mmm", "waifu_uwu")[
+                gallery_click_idx % 5
+            ]
             gallery_click_idx += 1
             if _emit_waifu(t + 0.02, click_kind, gain=0.95, min_gap=0.38):
                 emitted_waifu = True
@@ -709,7 +711,7 @@ def extract_sound_events(
         if kf.scrollbar_pressed and (prev is None or not prev.scrollbar_pressed):
             events.append(SoundEvent(time_s=t, kind="mouse_down", pan=pan_cur, gain=0.18))
             last_scroll_tick_t = t - 0.04
-            scroll_kind = ("waifu_ehehe", "waifu_nyaa")[scroll_voice_idx % 2]
+            scroll_kind = ("waifu_ehehe", "waifu_mmm", "waifu_nyaa")[scroll_voice_idx % 3]
             scroll_voice_idx += 1
             if _emit_waifu(t + 0.05, scroll_kind, gain=0.94, min_gap=0.55):
                 emitted_waifu = True
@@ -754,10 +756,24 @@ def extract_sound_events(
         # --- Waifu presenting poses ---
         elif (
             prev is not None
+            and kf.waifu_pose == "ara"
+            and prev.waifu_pose != "ara"
+        ):
+            if _emit_waifu(t + 0.04, "waifu_ara", gain=0.98, min_gap=0.50):
+                emitted_waifu = True
+        elif (
+            prev is not None
+            and kf.waifu_pose == "shy"
+            and prev.waifu_pose != "shy"
+        ):
+            if _emit_waifu(t + 0.04, "waifu_mmm", gain=0.96, min_gap=0.50):
+                emitted_waifu = True
+        elif (
+            prev is not None
             and kf.waifu_pose == "point"
             and prev.waifu_pose != "point"
         ):
-            p_kind = ("waifu_nyaa", "waifu_owo")[point_voice_idx % 2]
+            p_kind = ("waifu_ara", "waifu_nyaa", "waifu_owo", "waifu_mmm")[point_voice_idx % 4]
             point_voice_idx += 1
             if _emit_waifu(t + 0.04, p_kind, gain=0.96, min_gap=0.55):
                 emitted_waifu = True
