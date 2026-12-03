@@ -246,6 +246,26 @@ def _skeleton(nose: tuple[float, float], shoulder_y: float, half_width: float) -
     return person
 
 
+def _full_skeleton(
+    nose: tuple[float, float], shoulder_y: float, half_width: float
+) -> np.ndarray:
+    """Full 17-keypoint front-facing COCO skeleton with arms and legs."""
+    person = _skeleton(nose, shoulder_y, half_width)
+    # Subject-left arm (image-right): shoulder 5 -> elbow 7 -> wrist 9
+    person[7] = (nose[0] + half_width + 15, shoulder_y + 70, 0.9)
+    person[9] = (nose[0] + half_width + 20, shoulder_y + 140, 0.9)
+    # Subject-right arm (image-left): shoulder 6 -> elbow 8 -> wrist 10
+    person[8] = (nose[0] - half_width - 15, shoulder_y + 70, 0.9)
+    person[10] = (nose[0] - half_width - 20, shoulder_y + 140, 0.9)
+    # Subject-left leg (image-right): hip 11 -> knee 13 -> ankle 15
+    person[13] = (nose[0] + 35, shoulder_y + 250, 0.9)
+    person[15] = (nose[0] + 35, shoulder_y + 350, 0.9)
+    # Subject-right leg (image-left): hip 12 -> knee 14 -> ankle 16
+    person[14] = (nose[0] - 35, shoulder_y + 250, 0.9)
+    person[16] = (nose[0] - 35, shoulder_y + 350, 0.9)
+    return person
+
+
 class BodyMotionTests(unittest.TestCase):
     def test_speech_cues(self) -> None:
         self.assertEqual(speech_cues("Mitä kuuluu?"), (True, False))
@@ -353,6 +373,78 @@ class BodyMotionTests(unittest.TestCase):
         still = FaceAnimator(image, rig).render(FramePose(shrug_left=1.0, breath=1.0))
         np.testing.assert_array_equal(still, image)
 
+    def test_full_skeleton_extracts_arms_and_legs(self) -> None:
+        rig = build_face_rig(_landmarks((150, 170)), _face_image())
+        assert rig is not None
+        kp = _full_skeleton((150, 200), 300, 90)
+        body = build_body_rig(rig, kp)
+        self.assertTrue(body.from_pose)
+        limbs = {limb.name: limb for limb in body.limbs}
+        self.assertEqual(set(limbs), {"arm_left", "arm_right", "leg_left", "leg_right"})
+        # Front-facing: image-left arm comes from COCO right arm (6, 8, 10)
+        np.testing.assert_allclose(limbs["arm_left"].root, kp[6, :2])
+        np.testing.assert_allclose(limbs["arm_left"].mid, kp[8, :2])
+        assert limbs["arm_left"].end is not None
+        np.testing.assert_allclose(limbs["arm_left"].end, kp[10, :2])
+        self.assertFalse(limbs["arm_left"].is_leg)
+        self.assertTrue(limbs["leg_right"].is_leg)
+
+        # Low-confidence wrist drops only the forearm segment, keeping the upper arm
+        partial = kp.copy()
+        partial[10, 2] = 0.05
+        partial[13, 2] = 0.05  # missing knee drops the whole right leg
+        partial_limbs = {limb.name: limb for limb in build_body_rig(rig, partial).limbs}
+        self.assertIn("arm_left", partial_limbs)
+        self.assertIsNone(partial_limbs["arm_left"].end)
+        self.assertNotIn("leg_right", partial_limbs)
+
+    def test_limb_scale_controls_limb_curves_and_clamps_stretch(self) -> None:
+        rng = np.random.default_rng(7)
+        track = SpeechTrack(rng.uniform(0, 1, 50), np.zeros(50), rng.uniform(0, 1, 50), 2.0)
+        no_limbs = plan_poses(track, 100.0, _FPS, limb_scale=0.0, seed=4)
+        self.assertFalse(any(p.moves_limbs for p in no_limbs))
+        self.assertTrue(any(p.moves_body for p in no_limbs))
+
+        wild = plan_poses(track, 100.0, _FPS, limb_scale=3.0, exclaim=True, seed=4)
+        self.assertTrue(any(p.moves_limbs for p in wild))
+        max_arm = max(abs(p.arm_left[0]) + abs(p.arm_left[1]) for p in wild)
+        self.assertGreater(math.degrees(max_arm), 40.0)
+        for p in wild:
+            for limb in (p.arm_left, p.arm_right, p.leg_left, p.leg_right):
+                self.assertGreaterEqual(limb[2], -0.35)
+                self.assertLessEqual(limb[2], 0.65)
+
+    def test_limb_warp_moves_hand_and_foot_while_protecting_face(self) -> None:
+        image = np.zeros((720, 420, 3), dtype=np.uint8)
+        image[:300, 60:360] = _face_image()
+        image[300:] = (50, 70, 90)
+        rig = build_face_rig(_landmarks((210, 170)), image)
+        assert rig is not None
+        kp = _full_skeleton((210, 200), 300, 85)
+        # Paint a bright marker on the image-left wrist (105, 440) and image-right ankle (245, 650)
+        wx, wy = int(kp[10, 0]), int(kp[10, 1])
+        ax, ay = int(kp[15, 0]), int(kp[15, 1])
+        image[wy - 4:wy + 5, wx - 4:wx + 5] = (0, 255, 0)
+        image[ay - 4:ay + 5, ax - 4:ax + 5] = (255, 0, 255)
+
+        body = build_body_rig(rig, kp)
+        animator = FaceAnimator(image, rig, body)
+        np.testing.assert_array_equal(animator.render(FramePose()), image)
+
+        # Swing image-left arm outward and bend image-right leg
+        warped = animator.render(
+            FramePose(arm_left=(0.6, 0.5, 0.1), leg_right=(-0.5, -0.6, 0.0))
+        )
+        green = np.argwhere((warped[:, :, 1] > 200) & (warped[:, :, 0] < 60))
+        magenta = np.argwhere((warped[:, :, 0] > 200) & (warped[:, :, 2] > 200))
+        self.assertGreater(len(green), 5)
+        self.assertGreater(len(magenta), 5)
+        # Both markers moved noticeably away from their rest positions
+        self.assertGreater(np.hypot(green[:, 1].mean() - wx, green[:, 0].mean() - wy), 25.0)
+        self.assertGreater(np.hypot(magenta[:, 1].mean() - ax, magenta[:, 0].mean() - ay), 25.0)
+        # Face center stays untouched when only limbs move
+        np.testing.assert_array_equal(warped[150:220, 180:240], image[150:220, 180:240])
+
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg is required")
 class RenderTalkingFaceTests(unittest.TestCase):
@@ -381,6 +473,22 @@ class RenderTalkingFaceTests(unittest.TestCase):
         self.assertEqual((video.width, video.height), (320, 300))
         # 0.36 s breath before the speech, 1 s of speech, 0.4 s to close the mouth
         self.assertAlmostEqual(video.duration_seconds, 1.76)
+
+    def test_renders_mp4_with_full_skeleton_limbs(self) -> None:
+        image = np.zeros((700, 400, 3), dtype=np.uint8)
+        image[:300, 50:350] = _face_image()
+        image[300:] = (60, 80, 100)
+        video = render_talking_face(
+            _png(image),
+            self._wav(0.6),
+            face_analyzer_loader=lambda: _FakeAnalyzer(_landmarks((200, 170))),
+            pose_model_loader=lambda: _FakePoseModel(_full_skeleton((200, 200), 300, 80)),
+            text="Apua!",
+            fps=12,
+            max_output_dimension=720,
+        )
+        assert video is not None
+        self.assertEqual(video.data[4:8], b"ftyp")
 
     def test_long_speech_is_cut_to_the_maximum_duration(self) -> None:
         video = render_talking_face(

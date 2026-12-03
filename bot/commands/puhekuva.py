@@ -147,6 +147,7 @@ def _build_handler(
                 max_duration_seconds=cfg.max_duration_seconds,
                 mouth_scale=cfg.mouth_scale,
                 body_scale=cfg.body_scale,
+                limb_scale=cfg.limb_scale,
                 ffmpeg_path=cfg.ffmpeg_path,
                 video_crf=cfg.video_crf,
                 audio_bitrate=cfg.audio_bitrate,

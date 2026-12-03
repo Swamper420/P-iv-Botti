@@ -406,6 +406,7 @@ class ConfigTests(unittest.TestCase):
             "PUHEKUVA_MAX_DURATION_SECONDS": "20",
             "PUHEKUVA_MOUTH_SCALE": "1.4",
             "PUHEKUVA_BODY_SCALE": "0",
+            "PUHEKUVA_LIMB_SCALE": "2.2",
             "PUHEKUVA_POSE_MODEL_NAME": "",
             "PUHEKUVA_FACE_MODEL_ROOT": "/opt/faces",
         }
@@ -419,6 +420,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config.puhekuva.face_model_root, "/opt/faces")
         self.assertEqual(config.puhekuva.face_model_name, "buffalo_s")
         self.assertEqual(config.puhekuva.body_scale, 0.0)
+        self.assertEqual(config.puhekuva.limb_scale, 2.2)
         self.assertEqual(config.puhekuva.pose_model_name, "")
         self.assertEqual(config.puhekuva.pose_confidence_threshold, 0.25)
 
@@ -429,6 +431,8 @@ class ConfigTests(unittest.TestCase):
             {"PUHEKUVA_MAX_DURATION_SECONDS": "0"},
             {"PUHEKUVA_MOUTH_SCALE": "-1"},
             {"PUHEKUVA_BODY_SCALE": "4"},
+            {"PUHEKUVA_LIMB_SCALE": "-0.1"},
+            {"PUHEKUVA_LIMB_SCALE": "3.5"},
             {"PUHEKUVA_POSE_CONFIDENCE_THRESHOLD": "2"},
             {"PUHEKUVA_FACE_MODEL_NAME": " "},
             {"PUHEKUVA_FACE_DET_SIZE": "64"},

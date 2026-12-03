@@ -311,6 +311,7 @@ class PuhekuvaConfig:
     max_duration_seconds: float = 60.0
     mouth_scale: float = 1.0
     body_scale: float = 1.0
+    limb_scale: float = 1.0
     pose_model_name: str = "yolo26n-pose.pt"
     pose_confidence_threshold: float = 0.25
     video_crf: int = 23
@@ -1228,6 +1229,7 @@ class BotConfig:
             max_duration_seconds=float(os.getenv("PUHEKUVA_MAX_DURATION_SECONDS", "60")),
             mouth_scale=float(os.getenv("PUHEKUVA_MOUTH_SCALE", "1.0")),
             body_scale=float(os.getenv("PUHEKUVA_BODY_SCALE", "1.0")),
+            limb_scale=float(os.getenv("PUHEKUVA_LIMB_SCALE", "1.0")),
             # An empty pose model estimates the body from the face
             pose_model_name=os.getenv("PUHEKUVA_POSE_MODEL_NAME", "yolo26n-pose.pt").strip(),
             pose_confidence_threshold=float(
@@ -1260,6 +1262,8 @@ class BotConfig:
             raise ValueError("PUHEKUVA_MOUTH_SCALE must be between 0 and 3")
         if not 0 <= puhekuva_config.body_scale <= 3:
             raise ValueError("PUHEKUVA_BODY_SCALE must be between 0 and 3")
+        if not 0 <= puhekuva_config.limb_scale <= 3:
+            raise ValueError("PUHEKUVA_LIMB_SCALE must be between 0 and 3")
         if not 0 <= puhekuva_config.pose_confidence_threshold <= 1:
             raise ValueError("PUHEKUVA_POSE_CONFIDENCE_THRESHOLD must be between 0 and 1")
         if not 0 <= puhekuva_config.video_crf <= 51:
