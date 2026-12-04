@@ -36,7 +36,7 @@ FACE_CENTER: Point = (62.0, 56.0)
 
 # Screen-left ("far") and screen-right ("near") joints
 SHOULDERS: tuple[Point, Point] = ((48.5, 109.0), (106.0, 106.0))
-HIPS: tuple[Point, Point] = (((64.5, 176.0)), ((85.5, 176.0)))
+HIPS: tuple[Point, Point] = ((61.5, 176.0), (88.5, 176.0))
 UPPER_ARM, FOREARM = 41.0, 31.0
 THIGH, SHIN = 66.0, 66.0
 ANKLE_H = 11.0
@@ -50,6 +50,10 @@ _SKIN_FAR = (242, 168, 102, 255)
 _SKIN_SHADE = (247, 146, 88, 255)
 _SKIN_SHADE_FAR = (228, 128, 76, 255)
 _SKIN_HIGHLIGHT = (255, 214, 158, 255)
+_BLOUSE = (255, 255, 255, 255)
+_BLOUSE_SHADE = (182, 206, 242, 255)
+_BLOUSE_SHADE_DEEP = (146, 174, 222, 235)
+_BLOUSE_CAST = (164, 190, 232, 190)
 _LEGGING = ((38, 43, 66, 255), (54, 60, 90, 255))  # far, near (knee-high socks)
 _LEGGING_LIGHT = ((47, 53, 79, 255), (72, 80, 116, 255))
 _SHOE = ((45, 140, 52, 255), (66, 186, 72, 255))
@@ -83,8 +87,8 @@ class RigPose:
 
     far_arm: ArmPose = field(default_factory=ArmPose)
     near_arm: ArmPose = field(default_factory=ArmPose)
-    far_foot: FootPose = field(default_factory=lambda: FootPose(x=-9.0))
-    near_foot: FootPose = field(default_factory=lambda: FootPose(x=9.0))
+    far_foot: FootPose = field(default_factory=lambda: FootPose(x=-10.5))
+    near_foot: FootPose = field(default_factory=lambda: FootPose(x=10.5))
     body_drop: float = 0.0  # pelvis lowered by this much (negative while airborne)
     lean: float = 0.0  # torso lean in degrees, positive = toward her front
     head_tilt: float = 0.0  # degrees, positive = toward her front
@@ -279,10 +283,60 @@ def _cover_brow(art: Image.Image) -> None:
     art.paste(Image.new("RGBA", art.size, _SKIN), (0, 0), mask.filter(ImageFilter.GaussianBlur(1.2)))
 
 
+@functools.lru_cache(maxsize=1)
+def _bow_mask_art() -> Image.Image:
+    """Alpha mask of the green sailor bow (including its dark outline) in _body_art() coords."""
+    art = _body_art()
+    arr = np.asarray(art, dtype=np.int16)
+    r, g, b, a = arr[..., 0], arr[..., 1], arr[..., 2], arr[..., 3]
+    green = (a > 128) & (g > r + 18) & (g > b + 16)
+    mask_arr = np.zeros(green.shape, dtype=np.uint8)
+    y0 = (96 + ART_TOP) * _ART_SCALE
+    y1 = (138 + ART_TOP) * _ART_SCALE
+    x0 = 42 * _ART_SCALE
+    x1 = 86 * _ART_SCALE
+    mask_arr[y0:y1, x0:x1] = green[y0:y1, x0:x1].astype(np.uint8) * 255
+    # Dilate slightly so the dark ink outline around the green bow comes along cleanly
+    dilated = Image.fromarray(mask_arr, mode="L").filter(ImageFilter.MaxFilter(9))
+    dark_outline = (a > 128) & (r < 75) & (g < 85) & (b < 115)
+    keep = (mask_arr > 0) | ((np.asarray(dilated) > 0) & dark_outline)
+    return Image.fromarray(keep.astype(np.uint8) * 255, mode="L").filter(ImageFilter.GaussianBlur(0.8))
+
+
+@functools.lru_cache(maxsize=1)
+def _body_art_clean_chest() -> Image.Image:
+    """Body art with the static chest bow painted cleanly to white blouse so the live bust + bow can bounce freely."""
+    art = _body_art().copy()
+    bow_m = np.asarray(_bow_mask_art()) > 32
+    # Keep the upper bow knot anchored under the collar (y < 110); clear the hanging tails over the chest
+    clear = bow_m.copy()
+    clear[: (108 + ART_TOP) * _ART_SCALE, :] = False
+    arr = np.asarray(art).copy()
+    # Replace cleared chest bow pixels with clean white sailor blouse
+    arr[clear] = _BLOUSE
+    return Image.fromarray(arr, mode="RGBA")
+
+
+@functools.lru_cache(maxsize=4)
+def _bow_sprite(scale: float) -> tuple[Image.Image, Point]:
+    """Cut-out green sailor bow sprite + anchor point (collar knot) in sprite px."""
+    art = _body_art().copy()
+    mask = _bow_mask_art()
+    art.putalpha(ImageChops.multiply(art.getchannel("A"), mask))
+    # Crop tightly around the bow with padding
+    bx0, by0, bx1, by1 = 40, 94 + ART_TOP, 88, 140 + ART_TOP
+    crop = art.crop((bx0 * _ART_SCALE, by0 * _ART_SCALE, bx1 * _ART_SCALE, by1 * _ART_SCALE))
+    w = max(8, int(round((bx1 - bx0) * scale)))
+    h = max(8, int(round((by1 - by0) * scale)))
+    knot_x = (62.5 - bx0) * scale
+    knot_y = (105.0 + ART_TOP - by0) * scale
+    return crop.resize((w, h), Image.LANCZOS), (knot_x, knot_y)
+
+
 @functools.lru_cache(maxsize=96)
 def _body_texture(scale: float, expression: str, eyes: int, mouth: int) -> Image.Image:
     """Body art with a painted face, at ``scale`` px per rig unit (eyes/mouth are 0..4 steps)."""
-    art = _body_art().copy()
+    art = _body_art_clean_chest().copy()
     face_box = (0, ART_TOP * _ART_SCALE, art.width, (ART_TOP + 90) * _ART_SCALE)
     face = art.crop(face_box)
     if expression in ("focus", "sad"):
@@ -377,18 +431,14 @@ def _source_grid(pose: RigPose, gx: np.ndarray, gy: np.ndarray) -> tuple[np.ndar
     # Hair tips lag behind the head
     tips = _smooth(28.0, 44.0, np.abs(x - 76.0)) * _smooth(48.0, 98.0, y) * _smooth(116.0, 100.0, y)
     x = x - pose.hair * tips
-    # Dual-lobe breast jiggle warp (far breast ~(56.5, 122), near breast ~(78.5, 122.5))
-    by_l = pose.bust_y
-    by_r = pose.bust_y if pose.bust_y_r is None else pose.bust_y_r
-    chest_mask = _smooth(98.0, 108.0, y) * _smooth(149.0, 138.0, y)
-    lobe_l = np.exp(-(((x - 56.5) / 13.5) ** 2 + ((y - 122.0) / 12.5) ** 2)) * chest_mask
-    lobe_r = np.exp(-(((x - 78.5) / 15.5) ** 2 + ((y - 122.5) / 13.5) ** 2)) * chest_mask
-    # Soft rounded bust fullness + lively independent vertical/horizontal bounce
-    x = x + 1.6 * lobe_l - 1.4 * lobe_r - pose.bust_x * (lobe_l + lobe_r)
-    y = y - (by_l * lobe_l + by_r * lobe_r)
-    # Subtle squash-and-stretch volume preservation on strong vertical bounce
-    if abs(by_l) > 0.2 or abs(by_r) > 0.2:
-        x = x - (x - 56.5) * (by_l * 0.022) * lobe_l - (x - 78.5) * (by_r * 0.022) * lobe_r
+    # Subtle torso blouse follow-through with chest bounce + gentle waist cinch
+    # (The full cel-shaded 3/4 bust volume itself is drawn crisply at 2x supersampling in _draw_bust.)
+    by_avg = 0.5 * (pose.bust_y + (pose.bust_y if pose.bust_y_r is None else pose.bust_y_r))
+    chest_follow = _smooth(102.0, 114.0, y) * _smooth(148.0, 136.0, y) * _smooth(96.0, 86.0, x)
+    x = x - pose.bust_x * 0.25 * chest_follow
+    y = y - by_avg * 0.22 * chest_follow
+    waist_band = _smooth(135.0, 143.0, y) * _smooth(153.0, 146.0, y) * _smooth(42.0, 50.0, x) * _smooth(102.0, 92.0, x)
+    x = x + (x - 73.0) * 0.08 * waist_band
     # Skirt: natural mini-skirt length, with hem trail & dynamic jump/flip flare
     below = np.maximum(0.0, y - WAIST_Y)
     flare = pose.skirt_flare
@@ -402,8 +452,8 @@ def _source_grid(pose: RigPose, gx: np.ndarray, gy: np.ndarray) -> tuple[np.ndar
 
 
 # Quad mesh over the part of the canvas her head, torso and skirt can reach
-_GRID_X = np.linspace(-22.0, 182.0, 17)
-_GRID_Y = np.linspace(-24.0, 252.0, 22)
+_GRID_X = np.linspace(-22.0, 182.0, 19)
+_GRID_Y = np.linspace(-24.0, 252.0, 24)
 _ART_BOX = (0.0, float(-ART_TOP), 160.0, 212.0)
 _SLEEVE_BOX = (94.0, 84.0, 127.0, 133.0)
 
@@ -528,42 +578,46 @@ def _thick_leg_chains(
         p = _lerp_pt(knee, ankle, t)
         return (p[0] + s_nx * back_bulge, p[1] + s_ny * back_bulge)
 
-    # Smoothly sampled plush thigh profile (hip -> pre-knee) with soft jiggle wobble
+    # Smoothly sampled extra-plush anime thigh profile (hip -> pre-knee) with juicy jiggle wobble.
+    # Upper root stays tucked neatly inside the skirt; fullness blooms right below the skirt hem.
+    thigh_profile = (
+        (0.00, 0.2, 32.0, 0.00),
+        (0.14, 1.4, 39.5, 0.30),
+        (0.26, 2.8, 45.8, 0.72),
+        (0.38, 3.6, 47.4, 1.00),
+        (0.50, 3.4, 44.6, 0.95),
+        (0.62, 2.5, 38.4, 0.72),
+        (0.72, 1.4, 31.6, 0.42),
+        (0.80, 0.7, 26.4, 0.18),
+    )
     full: list[tuple[Point, float]] = []
-    for t in (0.00, 0.14, 0.28, 0.42, 0.56, 0.68, 0.78):
-        # Smooth bell fullness peaking in the upper-mid thigh, tapering cleanly into the knee
-        j_bell = math.sin(math.pi * min(1.0, t / 0.80))
-        bulge = 2.6 * math.sin(math.pi * min(1.0, t / 0.85)) + thigh_jiggle * 0.65 * j_bell
-        width = (
-            35.0
-            + 4.5 * math.sin(math.pi * (t / 0.72) ** 0.8)
-            - 14.5 * (t / 0.78) ** 2.1
-            + thigh_jiggle * 1.15 * j_bell
-        )
+    for t, base_bulge, base_w, j_bell in thigh_profile:
+        bulge = base_bulge + thigh_jiggle * 0.22 * j_bell
+        width = base_w + thigh_jiggle * 1.15 * j_bell
         full.append((thigh_pt(t, bulge), width))
 
-    # Smooth rounded knee bend
+    # Smooth rounded knee bend with plush lower-thigh contour above the knee-high sock cuff
     k = 0.22
-    before = thigh_pt(1.0 - k, 0.4)
-    after = shin_pt(k, 0.7)
-    for u, w in ((0.0, 21.0), (0.33, 19.6), (0.67, 19.3), (1.0, 19.8)):
+    before = thigh_pt(1.0 - k, 0.6)
+    after = shin_pt(k, 0.8)
+    for u, w in ((0.0, 24.4), (0.33, 22.4), (0.67, 21.8), (1.0, 22.0)):
         full.append((_bend(before, knee, after, u), w))
 
-    # Smoothly sampled calf -> slender ankle
+    # Smoothly sampled sculpted calf -> slender ankle
     shin_samples = (
-        (0.24, 1.3, 20.6),
-        (0.36, 2.1, 21.2),
-        (0.50, 1.6, 18.8),
-        (0.66, 0.8, 15.2),
-        (0.84, 0.2, 12.0),
-        (1.00, 0.0, 10.4),
+        (0.24, 1.5, 22.8),
+        (0.36, 2.5, 23.6),
+        (0.50, 1.9, 20.6),
+        (0.66, 0.9, 16.2),
+        (0.84, 0.2, 12.4),
+        (1.00, 0.0, 10.6),
     )
     for t, bulge, w in shin_samples:
         full.append((shin_pt(t, bulge), w))
 
-    # Knee-high socks start right below the knee with a clean straight cuff band
+    # Knee-high socks start right below the knee with a snug skindentation cuff band
     cuff_center = shin_pt(0.18, 0.9)
-    cuff_w = 20.0
+    cuff_w = 21.4
     sock: list[tuple[Point, float]] = [(cuff_center, cuff_w)]
     for t, bulge, w in shin_samples:
         sock.append((shin_pt(t, bulge), w))
@@ -591,9 +645,13 @@ def _draw_leg(pen: _Pen, pose: RigPose, idx: int) -> None:
     pen.tapered(full_chain, skin_shade)
     pen.tapered([(p, d * 0.82) for p, d in full_chain], skin_base, shift=(-1.8, -0.4))
     if idx:
-        # Soft front-thigh highlight on the near leg
-        thigh_hi = [(p, d * 0.28) for p, d in full_chain[:7]]
-        pen.tapered(thigh_hi, _SKIN_HIGHLIGHT, shift=(-5.0, -0.4))
+        # Soft glossy front-thigh highlight on the near leg
+        thigh_hi = [(p, d * 0.30) for p, d in full_chain[:8]]
+        pen.tapered(thigh_hi, _SKIN_HIGHLIGHT, shift=(-6.4, -0.4))
+    else:
+        # Subtle warm rim highlight on the far thigh too so both thighs read plush & round
+        thigh_hi_far = [(p, d * 0.22) for p, d in full_chain[:7]]
+        pen.tapered(thigh_hi_far, _SKIN, shift=(-5.0, -0.4))
 
     # Dark navy knee-high socks (matching her sailor skirt) with clean cuff line
     pen.tapered(sock_chain, _INK, grow=1.25, cap_start=False)
@@ -669,17 +727,109 @@ def _composite(dest: Image.Image, src: Image.Image, pos: tuple[int, int]) -> Non
 _SUPERSAMPLE = 2.0
 
 
-def _draw_bust_shading(pen: _Pen, pose: RigPose) -> None:
-    """Subtle cel-shaded blouse under-bust shadow that moves with the dual-lobe breast springs."""
+def _teardrop_pts(
+    cx: float,
+    cy: float,
+    rx: float,
+    ry: float,
+    *,
+    bottom_full: float = 0.16,
+    front_pull: float = 0.0,
+    n: int = 28,
+) -> list[Point]:
+    """Smooth organic anime breast curve (rounder/fuller along the lower hemisphere)."""
+    pts: list[Point] = []
+    for i in range(n):
+        a = 2.0 * math.pi * i / n
+        ca, sa = math.cos(a), math.sin(a)
+        # Slightly fuller width on the lower half (sa > 0) for natural gravity/weight
+        w_mod = 1.0 + bottom_full * max(0.0, sa) - 0.12 * max(0.0, -sa)
+        x = cx + ca * rx * w_mod + front_pull * max(0.0, sa)
+        y = cy + sa * ry * (1.0 + 0.06 * max(0.0, sa))
+        pts.append((x, y))
+    return pts
+
+
+def _arc_section(pts: Sequence[Point], start_frac: float, end_frac: float) -> list[Point]:
+    """Slice a closed polygon loop between angular fractions [0..1] (0=right, 0.25=bottom, 0.5=left)."""
+    n = len(pts)
+    i0 = int(round(start_frac * n))
+    i1 = int(round(end_frac * n))
+    return [pts[i % n] for i in range(i0, i1 + 1)]
+
+
+def _draw_bust(canvas: Image.Image, pen: _Pen, pose: RigPose) -> None:
+    """Draw a full, cel-shaded anime sailor-blouse bust + bouncing green bow matching walk.png."""
     by_l = pose.bust_y
     by_r = pose.bust_y if pose.bust_y_r is None else pose.bust_y_r
-    shadow_col = (166, 188, 224, 135)
-    w = max(2, int(round(2.4 * pen.scale)))
-    # Two gentle curved under-bust blouse folds moving with each breast's spring offset
-    for cx, cy, hw, by in ((57.5, 130.5, 9.0, by_l), (78.5, 131.5, 10.5, by_r)):
-        p_c = _forward(pose, cx + pose.bust_x * 0.85, cy + by * 0.85)
-        pts = [pen.px(pt) for pt in _arc(p_c[0], p_c[1], hw, -3.2 - by * 0.18, n=8)]
-        pen.draw.line(pts, fill=shadow_col, width=w, joint="curve")
+    bx = pose.bust_x
+    by_avg = 0.5 * (by_l + by_r)
+
+    # Soft cast shadow strictly on the white blouse waist below the overhanging bust (never outside blouse or onto skirt)
+    cast_y = min(145.5, 141.5 + by_avg * 0.50)
+    if cast_y < 145.2:
+        p_sh = _forward(pose, 71.0 + bx * 0.30, cast_y)
+        cast_pts = [pen.px(pt) for pt in _arc(p_sh[0], p_sh[1], 19.0, -2.6, n=10)]
+        pen.draw.line(cast_pts, fill=_BLOUSE_CAST, width=max(2, int(round(3.8 * pen.scale))), joint="curve")
+
+    ink_w = max(2, int(round(1.45 * pen.scale)))
+    shade_w = max(2, int(round(3.4 * pen.scale)))
+    deep_w = max(1, int(round(1.6 * pen.scale)))
+
+    # Smooth upper-chest fabric bridge so the sailor blouse drapes naturally from collar to bust
+    bridge = [
+        _forward(pose, 46.5, 113.0),
+        _forward(pose, 88.5, 112.0),
+        _forward(pose, 89.5 + bx * 0.5, 128.0 + by_r * 0.5),
+        _forward(pose, 45.0 + bx * 0.5, 127.0 + by_l * 0.5),
+    ]
+    pen.draw.polygon([pen.px(p) for p in bridge], fill=_BLOUSE)
+
+    # 1) Far breast (her right, screen-left — curves boldly out from the front blouse silhouette)
+    sq_l = 1.0 + by_l * 0.016
+    st_l = 1.0 - by_l * 0.015
+    fl_c = _forward(pose, 52.0 + bx * 0.90, 125.0 + by_l * 0.95)
+    fl_rx, fl_ry = 16.0 * sq_l, 14.8 * st_l
+    fl_pts = _teardrop_pts(fl_c[0], fl_c[1], fl_rx, fl_ry, bottom_full=0.14, front_pull=-1.3)
+    pen.draw.polygon([pen.px(p) for p in fl_pts], fill=_BLOUSE)
+    # Cel-shaded under-curve on far breast
+    fl_sh = _arc_section(fl_pts, 0.14, 0.54)
+    fl_sh_in = [(p[0] + 1.4, p[1] - 2.0) for p in fl_sh]
+    pen.draw.line([pen.px(p) for p in fl_sh_in], fill=_BLOUSE_SHADE, width=shade_w, joint="curve")
+    # Crisp anime ink outline along the front & underside silhouette (blends cleanly into upper sleeve)
+    fl_ink = _arc_section(fl_pts, 0.16, 0.62)
+    pen.draw.line([pen.px(p) for p in fl_ink], fill=_INK, width=ink_w, joint="curve")
+
+    # 2) Near breast (her left, screen-center-right — big, round 3/4 view with plush cel shading)
+    sq_r = 1.0 + by_r * 0.016
+    st_r = 1.0 - by_r * 0.015
+    nr_c = _forward(pose, 74.5 + bx * 1.00, 126.0 + by_r * 1.00)
+    nr_rx, nr_ry = 18.0 * sq_r, 16.0 * st_r
+    nr_pts = _teardrop_pts(nr_c[0], nr_c[1], nr_rx, nr_ry, bottom_full=0.16, front_pull=-0.7)
+    pen.draw.polygon([pen.px(p) for p in nr_pts], fill=_BLOUSE)
+    # Cool periwinkle under-bust & cleavage crescent shadow matching walk.png's blouse shading
+    nr_sh = _arc_section(nr_pts, 0.05, 0.49)
+    nr_sh_in = [(p[0] - 0.5, p[1] - 2.3) for p in nr_sh]
+    pen.draw.line([pen.px(p) for p in nr_sh_in], fill=_BLOUSE_SHADE, width=int(round(shade_w * 1.15)), joint="curve")
+    nr_deep = _arc_section(nr_pts, 0.14, 0.42)
+    nr_deep_in = [(p[0] - 0.2, p[1] - 1.1) for p in nr_deep]
+    pen.draw.line([pen.px(p) for p in nr_deep_in], fill=_BLOUSE_SHADE_DEEP, width=deep_w, joint="curve")
+    # Crisp dark anime ink contour along underbust & outer curve (open smoothly across upper chest)
+    nr_ink = _arc_section(nr_pts, 0.05, 0.47)
+    pen.draw.line([pen.px(p) for p in nr_ink], fill=_INK, width=ink_w, joint="curve")
+    # Soft upper blouse sheen highlight
+    hi_pts = [pen.px(p) for p in _arc(nr_c[0] + 1.5, nr_c[1] - 6.8, 7.5, 2.2, tilt=1.0, n=8)]
+    pen.draw.line(hi_pts, fill=(255, 255, 255, 180), width=max(1, int(round(2.0 * pen.scale))), joint="curve")
+
+    # 3) Composite the green sailor bow cleanly on top, riding & bouncing with the bust!
+    bow_img, (kx, ky) = _bow_sprite(pen.scale)
+    bow_tilt = -pose.lean * 0.85 - bx * 1.15
+    if abs(bow_tilt) > 0.3:
+        bow_img = bow_img.rotate(bow_tilt, resample=Image.Resampling.BICUBIC, center=(kx, ky))
+    knot_rig = _forward(pose, 62.5 + bx * 0.45, 105.0 + by_avg * 0.45)
+    px_k, py_k = pen.px(knot_rig)
+    _composite(canvas, bow_img, (int(round(px_k - kx)), int(round(py_k - ky))))
+    pen.draw = ImageDraw.Draw(canvas)
 
 
 def draw_rig(pose: RigPose, height: int) -> tuple[Image.Image, Point]:
@@ -715,7 +865,7 @@ def draw_rig(pose: RigPose, height: int) -> tuple[Image.Image, Point]:
     _draw_leg(pen, local_pose, 1)
     canvas.alpha_composite(_warp(_body_texture(*key), body_mesh, size))
     pen.draw = ImageDraw.Draw(canvas)
-    _draw_bust_shading(pen, local_pose)
+    _draw_bust(canvas, pen, local_pose)
     _draw_arm(canvas, pen, local_pose, 1)
     canvas.alpha_composite(_warp(_sleeve_texture(key[0]), sleeve_mesh, size))
 

@@ -169,10 +169,10 @@ class WaifuActor:
         self._hair = _Spring(0.0, 9.0, 0.32)
         self._skirt = _Spring(0.0, 11.0, 0.42)
         self._skirt_flare = _Spring(0.0, 12.0, 0.34)
-        self._bust_y = _Spring(0.0, 15.5, 0.20)
-        self._bust_y_r = _Spring(0.0, 14.2, 0.21)
-        self._bust_x = _Spring(0.0, 12.5, 0.24)
-        self._thigh_jiggle = _Spring(0.0, 16.0, 0.25)
+        self._bust_y = _Spring(0.0, 12.8, 0.13)
+        self._bust_y_r = _Spring(0.0, 11.6, 0.14)
+        self._bust_x = _Spring(0.0, 10.6, 0.15)
+        self._thigh_jiggle = _Spring(0.0, 13.5, 0.16)
         self._drop = 0.6
         self._effort = 0.0
         self._eyes = t.eyes
@@ -182,6 +182,7 @@ class WaifuActor:
         self._talk_left = 0.0
         self._hop_t: float | None = None
         self._hop_height = 0.0
+        self._hop_landed: bool = False
         self._acro_kind: str | None = None
         self._acro_t: float = 0.0
         self._acro_landed: bool = False
@@ -190,8 +191,9 @@ class WaifuActor:
         self._last_pelvis_y = 0.6
         self._last_pelvis_vel = 0.0
         self._last_turn = self.turn
+        self._step_side = 1.0
         direction = self._direction()
-        self.feet = [_Foot(self.x + off * self.unit * direction) for off in (-9.0, 9.0)]
+        self.feet = [_Foot(self.x + off * self.unit * direction) for off in (-10.5, 10.5)]
         self.rig = static_rig_pose(pose, facing=facing)
 
     # -- public -------------------------------------------------------------------------
@@ -210,11 +212,13 @@ class WaifuActor:
             or self._blink_t is not None
             or self._talk_left > 0.0
             or self.pose_name == "wave"
-            or abs(self._bust_y.velocity) > 3.0
-            or abs(self._bust_y.value) > 0.35
-            or abs(self._bust_y_r.velocity) > 3.0
-            or abs(self._bust_y_r.value) > 0.35
-            or abs(self._thigh_jiggle.velocity) > 2.5
+            or abs(self._bust_y.velocity) > 1.8
+            or abs(self._bust_y.value) > 0.22
+            or abs(self._bust_y_r.velocity) > 1.8
+            or abs(self._bust_y_r.value) > 0.22
+            or abs(self._bust_x.velocity) > 1.8
+            or abs(self._thigh_jiggle.velocity) > 1.5
+            or abs(self._thigh_jiggle.value) > 0.20
             or any(f.swing is not None for f in self.feet)
             or any(abs(s.velocity) > 25.0 for arm in self._arms for s in arm)
         )
@@ -242,8 +246,20 @@ class WaifuActor:
                 self._acro_landed = False
                 self._acro_base_dir = self._direction()
                 self._hop_t = None
+                self._bust_y.velocity += 34.0
+                self._bust_y_r.velocity += 30.0
+                self._thigh_jiggle.velocity += 18.0
             elif pose in _HOP_POSES:
                 self._hop_t, self._hop_height = 0.0, _HOP_POSES[pose]
+                self._hop_landed = False
+                self._bust_y.velocity += 24.0
+                self._bust_y_r.velocity += 20.0
+                self._thigh_jiggle.velocity += 12.0
+            elif pose in ("point", "wave", "ara", "shy"):
+                # Expressive gesture shifts give a soft secondary chest sway
+                self._bust_y.velocity += 18.0
+                self._bust_y_r.velocity += 15.0
+                self._bust_x.velocity += 14.0
         if speech != self._speech:
             self._speech = speech
             if speech and not speech.lower().startswith("zzz"):
@@ -252,12 +268,13 @@ class WaifuActor:
         self._step_turn(facing, dt)
         foot_landed = self._step_feet(dt)
         acro = self._step_acro(dt)
+        hop_imp = 0.0
         if acro is not None:
             lift, stretch = acro.lift, acro.stretch
             body_rot = acro.body_rot
             effective_turn = acro.turn_override if acro.turn_override is not None else self.turn
         else:
-            lift, stretch = self._step_hop(dt)
+            lift, stretch, hop_imp = self._step_hop(dt)
             body_rot = 0.0
             effective_turn = self.turn
         target = pose_target(pose)
@@ -298,32 +315,44 @@ class WaifuActor:
         turn_vel = (effective_turn - self._last_turn) / dt
         self._last_turn = effective_turn
 
-        # Inject crisp impact impulses on footsteps and acrobatic landings
+        # Inject crisp, juicy impact impulses on footsteps, hops, and acrobatic landings
         if foot_landed:
-            self._bust_y.velocity += 28.0
-            self._bust_y_r.velocity += 24.0
-            self._bust_x.velocity += 10.0 * (1.0 if int(self.time * 4.0) % 2 == 0 else -1.0)
-            self._thigh_jiggle.velocity += 14.0
+            self._step_side = -self._step_side
+            step_scale = _clamp(0.75 + u_speed / 280.0, 0.75, 1.55)
+            self._bust_y.velocity += 48.0 * step_scale
+            self._bust_y_r.velocity += 42.0 * step_scale
+            self._bust_x.velocity += 18.0 * self._step_side * step_scale
+            self._thigh_jiggle.velocity += 28.0 * step_scale
+        if hop_imp > 0.0:
+            self._bust_y.velocity += 86.0 * hop_imp
+            self._bust_y_r.velocity += 78.0 * hop_imp
+            self._bust_x.velocity += 20.0 * hop_imp
+            self._thigh_jiggle.velocity += 44.0 * hop_imp
+            self._skirt_flare.velocity += 1.4 * hop_imp
+            self._hair.velocity += 22.0 * hop_imp
         if acro is not None and acro.landing_impulse > 0.0:
             imp = acro.landing_impulse
-            self._bust_y.velocity += 92.0 * imp
-            self._bust_y_r.velocity += 86.0 * imp
-            self._bust_x.velocity += 22.0 * imp
-            self._thigh_jiggle.velocity += 48.0 * imp
-            self._skirt_flare.velocity += 2.6 * imp
-            self._hair.velocity += 34.0 * imp
+            self._bust_y.velocity += 132.0 * imp
+            self._bust_y_r.velocity += 122.0 * imp
+            self._bust_x.velocity += 34.0 * imp
+            self._thigh_jiggle.velocity += 68.0 * imp
+            self._skirt_flare.velocity += 3.2 * imp
+            self._hair.velocity += 40.0 * imp
 
         drag = _clamp(forward * 0.020, -8.0, 8.0) + _clamp(accel * 0.0006, -3.0, 3.0)
         hair = self._hair.step(drag - _clamp(bounce * 0.03, -4.0, 4.0) + 0.5 * sway, dt)
         skirt = self._skirt.step(drag * 0.65, dt)
-        flare_target = (acro.skirt_flare if acro is not None else 0.0) + _clamp(-bounce * 0.0018, -0.06, 0.14)
+        flare_target = (acro.skirt_flare if acro is not None else 0.0) + _clamp(-bounce * 0.0022, -0.06, 0.16)
         skirt_flare = self._skirt_flare.step(flare_target, dt)
 
-        # Inertia pulls breasts/thighs opposite to pelvis acceleration (+ breathing lift)
-        bust_y_target = _clamp(-pelvis_acc * 0.0052 - bounce * 0.015 - breath * 0.75, -6.5, 6.5)
-        bust_y_r_target = _clamp(-pelvis_acc * 0.0054 - bounce * 0.015 - breath * 0.75 + 0.25 * sway, -6.5, 6.5)
-        bust_x_target = _clamp(-accel * 0.0018 - turn_vel * 0.55 + 0.45 * sway, -4.0, 4.0)
-        thigh_target = _clamp(-pelvis_acc * 0.0026 + (1.0 - stretch) * 14.0, -3.0, 3.0)
+        # Inertia pulls breasts/thighs opposite to pelvis acceleration (+ wave/breathing heave)
+        arm_energy = _clamp((self._arms[0][1].velocity - self._arms[1][1].velocity) * 0.003, -1.8, 1.8)
+        bust_y_target = _clamp(-pelvis_acc * 0.0085 - bounce * 0.024 - breath * 1.25 + arm_energy * 0.4, -10.5, 10.5)
+        bust_y_r_target = _clamp(
+            -pelvis_acc * 0.0090 - bounce * 0.024 - breath * 1.25 + 0.45 * sway - arm_energy * 0.35, -10.5, 10.5
+        )
+        bust_x_target = _clamp(-accel * 0.0028 - turn_vel * 0.85 + 0.75 * sway + arm_energy * 0.55, -6.0, 6.0)
+        thigh_target = _clamp(-pelvis_acc * 0.0042 + (1.0 - stretch) * 20.0, -4.8, 4.8)
         bust_y = self._bust_y.step(bust_y_target, dt)
         bust_y_r = self._bust_y_r.step(bust_y_r_target, dt)
         bust_x = self._bust_x.step(bust_x_target, dt)
@@ -350,11 +379,11 @@ class WaifuActor:
             turn=effective_turn,
             stretch=stretch,
             body_rot=body_rot,
-            bust_x=_clamp(bust_x, -4.5, 4.5),
-            bust_y=_clamp(bust_y, -7.2, 7.2),
-            bust_y_r=_clamp(bust_y_r, -7.2, 7.2),
-            thigh_jiggle=_clamp(thigh_jiggle, -3.4, 3.4),
-            skirt_flare=_clamp(skirt_flare, -0.10, 0.32),
+            bust_x=_clamp(bust_x, -6.2, 6.2),
+            bust_y=_clamp(bust_y, -9.5, 9.5),
+            bust_y_r=_clamp(bust_y_r, -9.5, 9.5),
+            thigh_jiggle=_clamp(thigh_jiggle, -4.2, 4.2),
+            skirt_flare=_clamp(skirt_flare, -0.10, 0.34),
         )
         return self.rig
 
@@ -372,7 +401,7 @@ class WaifuActor:
         v = self.speed
         v_units = abs(v) / self.unit
         moving = v_units > 12.0
-        spread = 3.0 if moving else 9.0
+        spread = 3.0 if moving else 10.5
         direction = self._direction()
         homes = [self.x + off * self.unit * direction for off in (-spread, spread)]
         airborne = self._hop_t is not None or self._acro_kind is not None
@@ -413,7 +442,7 @@ class WaifuActor:
 
         # Keep world-space feet synced under her while airborne so landing has no snap
         direction = self._direction()
-        for foot, off in zip(self.feet, (-9.0, 9.0)):
+        for foot, off in zip(self.feet, (-10.5, 10.5)):
             foot.x = self.x + off * self.unit * direction
             foot.swing = None
 
@@ -593,23 +622,27 @@ class WaifuActor:
         self._acro_kind = None
         return None
 
-    def _step_hop(self, dt: float) -> tuple[float, float]:
-        """Anticipation crouch, ballistic arc, soft landing. Returns (lift, stretch)."""
+    def _step_hop(self, dt: float) -> tuple[float, float, float]:
+        """Anticipation crouch, ballistic arc, soft landing. Returns (lift, stretch, landing_impulse)."""
         if self._hop_t is None:
-            return 0.0, 1.0
+            return 0.0, 1.0, 0.0
         self._hop_t += dt
         t = self._hop_t
         if t < _HOP_CROUCH_S:
-            return 0.0, 1.0 - 0.045 * math.sin(t / _HOP_CROUCH_S * math.pi / 2.0)
+            return 0.0, 1.0 - 0.055 * math.sin(t / _HOP_CROUCH_S * math.pi / 2.0), 0.0
         t -= _HOP_CROUCH_S
         if t < _HOP_AIR_S:
             u = t / _HOP_AIR_S
-            return self._hop_height * 4.0 * u * (1.0 - u), 1.0 + 0.03 * abs(1.0 - 2.0 * u)
+            return self._hop_height * 4.0 * u * (1.0 - u), 1.0 + 0.035 * abs(1.0 - 2.0 * u), 0.0
         t -= _HOP_AIR_S
         if t < _HOP_LAND_S:
-            return 0.0, 1.0 - 0.05 * math.sin(t / _HOP_LAND_S * math.pi)
+            imp = 0.0
+            if not self._hop_landed:
+                self._hop_landed = True
+                imp = _clamp(self._hop_height / 17.0, 0.55, 1.15)
+            return 0.0, 1.0 - 0.065 * math.sin(t / _HOP_LAND_S * math.pi), imp
         self._hop_t = None
-        return 0.0, 1.0
+        return 0.0, 1.0, 0.0
 
     def _legs(self, lift: float) -> tuple[FootPose, FootPose, float]:
         """Place the feet in rig space and lower the pelvis until planted legs can reach."""

@@ -621,6 +621,78 @@ class RenderingTests(unittest.TestCase):
         self.assertIn(b"mp4a", with_sound.data)
         self.assertNotIn(b"mp4a", without_sound.data)
 
+    def test_sound_assets_and_action_matching(self) -> None:
+        """All neural waifu voice WAVs exist and action SFX match sleep, close, launch, and acrobatics."""
+        import time
+        from bot.rendering.animator import _prepare_performance
+        from bot.rendering.desktop_state import DesktopState, DesktopWindowState
+        from bot.rendering.sound import WAIFU_VOICES_DIR, _WAIFU_EVENT_KINDS, synthesize_xp_soundtrack
+
+        for kind in _WAIFU_EVENT_KINDS:
+            wav_path = WAIFU_VOICES_DIR / f"{kind}.wav"
+            self.assertTrue(wav_path.is_file(), f"Missing waifu voice WAV: {wav_path}")
+
+        card = Card(title="Sää • Tampere", subtitle="Hervanta").add_text("Kaikki toimii!")
+        old_wins = [
+            DesktopWindowState(app_id="mine", title="Minecraft", win_x=80, win_y=40, win_w=500, win_h=340),
+            DesktopWindowState(app_id="mumble", title="Mumble", win_x=110, win_y=65, win_w=500, win_h=340),
+            DesktopWindowState(app_id="telkkari", title="Telkkari", win_x=140, win_y=90, win_w=500, win_h=340),
+        ]
+        st = DesktopState(
+            open_windows=old_wins,
+            action_counter=0,
+            waifu_x=650,
+            waifu_facing="left",
+            cursor_x=400,
+            cursor_y=300,
+            last_active=time.time() - 4 * 3600,
+        )
+        _r, scene, kfs, _p = _prepare_performance(card, Theme(), smooth_video=True, desktop_state=st)
+        durs = [max(40, int(k.duration_ms)) for k in kfs]
+        reps = [max(1, int(round(d * 24 / 1000.0))) for d in durs]
+        starts, cum = [], 0
+        for rep in reps:
+            starts.append(cum / 24.0)
+            cum += rep
+        stereo, events = synthesize_xp_soundtrack(
+            kfs,
+            starts,
+            cum / 24.0,
+            crt_enabled=True,
+            is_error=False,
+            waifu_enabled=True,
+            screen_w=scene.geo.screen_w,
+        )
+        kinds = {e.kind for e in events}
+        for expected in (
+            "sleep_breath",
+            "waifu_sleep",
+            "waifu_startled",
+            "taskbar_click",
+            "cursor_hover",
+            "waifu_click",
+            "window_close",
+            "window_open",
+            "xp_startup",
+            "footstep",
+            "waifu_whee",
+            "acro_jump",
+            "acro_whoosh",
+            "acro_land",
+            "bounce_boing",
+            "waifu_nyaa",
+            "waifu_ara",
+            "waifu_mmm",
+            "waifu_kyaa",
+            "waifu_done",
+        ):
+            self.assertIn(expected, kinds, f"Missing matched sound event: {expected}")
+        self.assertNotIn("mouse_move", kinds)
+        min_waifu_gain = min(e.gain for e in events if e.kind.startswith("waifu_"))
+        max_bg_gain = max(e.gain for e in events if not e.kind.startswith("waifu_"))
+        self.assertGreater(min_waifu_gain, max_bg_gain * 2.5)
+        self.assertGreater(float(abs(stereo).max()), 0.5)
+
     def test_sanitize_for_pil_and_icons(self) -> None:
         self.assertEqual(sanitize_for_pil("⚠️ Sää 🌡️ Lämpö -4.2°C • Tampere"), "Sää Lämpö -4.2°C • Tampere")
         self.assertEqual(sanitize_for_pil("↙ Lounas • äöåÄÖÅ"), "Lounas • äöåÄÖÅ")

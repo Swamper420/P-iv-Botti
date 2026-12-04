@@ -136,6 +136,29 @@ class WaifuActorTests(unittest.TestCase):
         self.assertNotEqual(neutral, jiggled)
         self.assertIsNotNone(flipped.getchannel("A").getbbox())
 
+    def test_hop_landing_and_walking_produce_lively_bounce_and_thick_thighs(self) -> None:
+        from bot.rendering.waifu_rig import _thick_leg_chains
+
+        # Thigh profile is plush and significantly thicker than knee/ankle
+        full, _sock, _cuff = _thick_leg_chains((61.5, 176.0), (54.0, 241.0), (61.5, 307.0))
+        max_thigh_w = max(w for _pt, w in full[:8])
+        self.assertGreater(max_thigh_w, 45.0)
+
+        # Happy hop landing triggers strong underdamped bust & thigh bounce
+        actor = _actor()
+        actor.step(x=700, facing="left", pose="idle")
+        hop_rigs = [actor.step(x=700, facing="left", pose="happy") for _ in range(32)]
+        post_land = hop_rigs[11:]
+        self.assertGreater(max(r.bust_y for r in post_land), 4.5)
+        self.assertLess(min(r.bust_y for r in post_land), -2.0)
+        self.assertGreater(max(r.thigh_jiggle for r in post_land), 2.0)
+
+        # Walking footsteps drive noticeable chest & thigh bounce
+        walker = _actor()
+        walk_rigs = [walker.step(x=x, facing="left", pose="walk") for x in plan_walk(700, 320, height=HEIGHT)]
+        self.assertGreater(max(abs(r.bust_y) for r in walk_rigs), 2.5)
+        self.assertGreater(max(abs(r.thigh_jiggle) for r in walk_rigs), 1.2)
+
 
 if __name__ == "__main__":
     unittest.main()
