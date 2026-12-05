@@ -145,7 +145,8 @@ def draw_waifu_speech_balloon(
 
 def _draw_contact_shadow(img: Image.Image, x: float, bottom_y: float, height: int, rig: RigPose) -> Box:
     """Soft ellipse on the floor; shrinks and fades while she is in the air."""
-    lift = max(0.0, min(rig.far_foot.lift, rig.near_foot.lift))
+    floor_support = max(rig.palm_support, rig.head_support)
+    lift = max(0.0, min(rig.far_foot.lift, rig.near_foot.lift)) * (1.0 - floor_support)
     fade = 1.0 / (1.0 + lift * 0.09)
     spread = abs(rig.far_foot.x - rig.near_foot.x) * height / 318.0
     half_w = max(8, int((height * 0.10 + spread * 0.45) * (0.65 + 0.35 * fade)))

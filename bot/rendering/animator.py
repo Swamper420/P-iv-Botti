@@ -32,6 +32,7 @@ from bot.rendering.models import XP_THEME, Card, Theme
 from bot.rendering.sound import SAMPLE_RATE, build_xp_soundtrack_wav
 from bot.rendering.waifu import draw_waifu_frame
 from bot.rendering.waifu_actor import STEP_DT, WaifuActor, plan_walk
+from bot.rendering.waifu_rig import PUBIC_HAIR_PINK
 from bot.rendering.xp_chrome import draw_xp_cursor, get_xp_window_close_rect
 
 LOGGER = logging.getLogger(__name__)
@@ -208,10 +209,15 @@ def _lerp_rect(
     )
 
 
-_ACRO_TRICKS: tuple[tuple[str, str, int], ...] = (
-    ("backflip", "Kyaa~ Voltti!", 940),
-    ("twirl", "Ehehe~ Pyörähdys!", 780),
-    ("handstand", "Katso~ Käsilläseisonta!", 1160),
+_ACRO_TRICKS: dict[str, tuple[str, int]] = {
+    "backflip": ("Kyaa~ Voltti!", 940),
+    "twirl": ("Ehehe~ Pyörähdys!", 780),
+    "handstand": ("Katso~ Käsilläseisonta!", 1160),
+    "headstand": ("Tadaa~ Päälläseisonta!", 1160),
+}
+_ACRO_TRICK_ROTATION = (
+    "backflip", "handstand", "headstand", "handstand",
+    "twirl", "headstand", "handstand", "headstand",
 )
 
 
@@ -222,7 +228,9 @@ def _acro_seed(scene: DesktopScene, desktop_state: DesktopState | None) -> int:
 
 
 def _pick_acro_trick(scene: DesktopScene, desktop_state: DesktopState | None) -> tuple[str, str, int]:
-    return _ACRO_TRICKS[_acro_seed(scene, desktop_state) % len(_ACRO_TRICKS)]
+    pose = _ACRO_TRICK_ROTATION[_acro_seed(scene, desktop_state) % len(_ACRO_TRICK_ROTATION)]
+    speech, duration_ms = _ACRO_TRICKS[pose]
+    return pose, speech, duration_ms
 
 
 def _add_waifu_walk(
@@ -923,6 +931,7 @@ _XP_PALETTE_ANCHORS: tuple[tuple[int, int, int], ...] = (
     (220, 38, 38),   # Error badge red
     (202, 138, 4),   # Warning badge amber
     (147, 51, 234),  # Purple accent
+    PUBIC_HAIR_PINK,
     (255, 255, 225), # XP tooltip pale yellow
     (236, 233, 216), # XP Luna dialog beige
     (255, 255, 255), # Pure white
@@ -1148,7 +1157,11 @@ def _split_long_holds(keyframes: list[_Keyframe], max_ms: int) -> list[_Keyframe
     """Cut long holds into pieces so she stays alive in keyframe-based formats (GIF)."""
     out: list[_Keyframe] = []
     for kf in keyframes:
-        parts = max(1, math.ceil(kf.duration_ms / max_ms))
+        # A regular hold can skip over the inverted pose of a fast flip.
+        hold_ms = max_ms
+        if kf.waifu_pose in {"backflip", "cartwheel", "handstand", "headstand"}:
+            hold_ms = min(hold_ms, round(2 * STEP_DT * 1000))
+        parts = max(1, math.ceil(kf.duration_ms / hold_ms))
         base = kf.duration_ms // parts
         out += [replace(kf, duration_ms=base)] * (parts - 1)
         out.append(replace(kf, duration_ms=kf.duration_ms - base * (parts - 1)))

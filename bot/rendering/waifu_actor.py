@@ -60,11 +60,13 @@ POSES: dict[str, PoseTarget] = {
     "backflip": PoseTarget(far=(14.0, 166.0, "peace"), near=(-18.0, -28.0, "open"), expression="joy", tilt=-3.0),
     "cartwheel": PoseTarget(far=(168.0, 174.0, "open"), near=(-168.0, -174.0, "open"), expression="joy"),
     "handstand": PoseTarget(far=(172.0, 176.0, "open"), near=(-172.0, -176.0, "open"), expression="joy"),
+    "headstand": PoseTarget(far=(66.0, 148.0, "open"), near=(-66.0, -148.0, "open"), expression="joy"),
     "twirl": PoseTarget(far=(24.0, 158.0, "open"), near=(-28.0, -148.0, "open"), expression="joy", tilt=-2.0),
 }
 
 _HOP_POSES = {"happy": 17.0, "startled": 9.0}
-_ACRO_POSES = frozenset({"backflip", "cartwheel", "handstand", "twirl"})
+_BALANCE_POSES = frozenset({"handstand", "headstand"})
+_ACRO_POSES = _BALANCE_POSES | {"backflip", "cartwheel", "twirl"}
 _HOP_CROUCH_S, _HOP_AIR_S, _HOP_LAND_S = 0.13, 0.36, 0.16
 
 
@@ -369,7 +371,9 @@ class WaifuActor:
             + _clamp(-bounce * 0.0022, -0.06, 0.16)
         )
         skirt_flare = self._skirt_flare.step(flare_target, dt)
-        skirt_gravity = self._skirt_gravity.step(inversion, dt)
+        cloth_lag = self._skirt_gravity.step(inversion, dt)
+        # Follow gravity through fast flips, with a spring tail as the cloth settles.
+        skirt_gravity = 0.75 * inversion + 0.25 * cloth_lag
         flutter_energy = _clamp(
             inversion * 1.35
             + abs(rot_vel) / 520.0
@@ -394,6 +398,9 @@ class WaifuActor:
         thigh_jiggle = self._thigh_jiggle.step(thigh_target, dt)
 
         look_x, look_y = self._gaze(target, look_at, dt)
+        floor_support = 0.0
+        if self._acro_kind in _BALANCE_POSES:
+            floor_support = 1.0 - _clamp((abs(body_rot - 180.0) - 6.0) / 42.0, 0.0, 1.0)
         self.rig = RigPose(
             far_arm=ArmPose(self._arms[0][0].value, self._arms[0][1].value, self._hands[0]),
             near_arm=ArmPose(self._arms[1][0].value, self._arms[1][1].value, self._hands[1]),
@@ -421,6 +428,8 @@ class WaifuActor:
             skirt_flare=_clamp(skirt_flare, -0.10, 0.42),
             skirt_gravity=_clamp(skirt_gravity, 0.0, 1.0),
             skirt_wave=_clamp(skirt_wave, -3.2, 3.2),
+            palm_support=floor_support if self._acro_kind == "handstand" else 0.0,
+            head_support=floor_support if self._acro_kind == "headstand" else 0.0,
         )
         return self.rig
 
@@ -470,7 +479,7 @@ class WaifuActor:
         return landed
 
     def _step_acro(self, dt: float) -> _AcroFrame | None:
-        """Advance an active acrobatic maneuver (backflip, cartwheel, handstand, twirl)."""
+        """Advance an active acrobatic maneuver."""
         kind = self._acro_kind
         if kind is None:
             return None
@@ -565,10 +574,15 @@ class WaifuActor:
             self._acro_kind = None
             return None
 
-        if kind == "handstand":
+        if kind in _BALANCE_POSES:
             up_s, hold_s, down_s = 0.26, 0.60, 0.28
+            on_head = kind == "headstand"
             arms_up = ((175.0, 178.0, "open"), (-175.0, -178.0, "open"))
+            if on_head:
+                target = POSES[kind]
+                arms_up = (target.far, target.near)
             arms_brace = ((30.0, 48.0, "open"), (-26.0, -40.0, "open"))
+            head_drop = 2.0 if on_head else 6.0
             if t < up_s:
                 u = t / up_s
                 e = u * u * (3.0 - 2.0 * u)
@@ -584,24 +598,26 @@ class WaifuActor:
                         FootPose(x=10.0 + 14.0 * scissor, lift=lift + 6.0 * scissor, pitch=-12.0 * e),
                     ),
                     skirt_flare=0.22 * e,
-                    head_drop=6.0 * e,
+                    head_drop=head_drop * e,
                 )
             t -= up_s
             if t < hold_s:
                 u = t / hold_s
                 kick = math.sin(u * 3.0 * math.pi)
+                if on_head:
+                    kick *= 0.5
                 bal = math.sin(u * 2.0 * math.pi)
                 lift = 16.0 + 2.2 * abs(math.sin(u * 3.0 * math.pi))
                 return _AcroFrame(
                     lift=lift,
-                    body_rot=180.0 + 5.0 * bal,
+                    body_rot=180.0 if on_head else 180.0 + 2.0 * bal,
                     arms=arms_up,
                     legs=(
                         FootPose(x=-10.0 + 24.0 * kick, lift=lift + 20.0 * max(0.0, kick), pitch=-20.0),
                         FootPose(x=10.0 - 24.0 * kick, lift=lift + 20.0 * max(0.0, -kick), pitch=-20.0),
                     ),
                     skirt_flare=0.24 + 0.04 * math.sin(u * 4.0 * math.pi),
-                    head_drop=6.0,
+                    head_drop=head_drop,
                 )
             t -= hold_s
             if t < down_s:
@@ -625,7 +641,7 @@ class WaifuActor:
                     ),
                     skirt_flare=0.22 * (1.0 - e),
                     landing_impulse=imp,
-                    head_drop=6.0 * (1.0 - e),
+                    head_drop=head_drop * (1.0 - e),
                 )
             self._acro_kind = None
             return None

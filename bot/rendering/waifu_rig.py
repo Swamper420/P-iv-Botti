@@ -56,8 +56,9 @@ _BLOUSE_SHADE_DEEP = (146, 174, 222, 235)
 _BLOUSE_CAST = (164, 190, 232, 190)
 _LEGGING = ((38, 43, 66, 255), (54, 60, 90, 255))  # far, near (knee-high socks)
 _LEGGING_LIGHT = ((47, 53, 79, 255), (72, 80, 116, 255))
-_SKIRT_INNER = (18, 25, 54, 255)  # deep navy skirt underside & modest athletic undershorts
 _SKIRT_INNER_SHADE = (11, 16, 38, 255)
+PUBIC_HAIR_PINK = (219, 79, 137)
+_PUBIC_HAIR_LIGHT = (249, 137, 180, 255)
 _SHOE = ((45, 140, 52, 255), (66, 186, 72, 255))
 _SOLE = (240, 243, 250, 255)
 
@@ -113,6 +114,8 @@ class RigPose:
     skirt_flare: float = 0.0  # skirt hem flare/lift (-0.12 .. 0.42) during jumps & flips
     skirt_gravity: float = 0.0  # 0 upright .. 1 inverted gravity drape on the pleated skirt
     skirt_wave: float = 0.0  # subtle hem pleat ripple in rig px during flips & sway
+    palm_support: float = 0.0  # handstand weight transfer from free rotation to the palms
+    head_support: float = 0.0  # headstand weight transfer from free rotation to the crown
 
 
 def _smooth(edge0: float, edge1: float, value: np.ndarray) -> np.ndarray:
@@ -413,6 +416,13 @@ def _forward(pose: RigPose, x: float, y: float) -> Point:
     )
 
 
+def _skirt_hem_scale(pose: RigPose) -> float:
+    """Project the pleats onto the body as they fold back toward the waistband."""
+    fold = min(1.0, max(0.0, (pose.skirt_gravity - 0.55) / 0.34))
+    fold = fold * fold * (3.0 - 2.0 * fold)
+    return SKIRT_STRETCH * (1.0 - pose.skirt_flare * 0.20 - pose.skirt_gravity * 0.09 - fold * 0.38)
+
+
 def _source_grid(pose: RigPose, gx: np.ndarray, gy: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Map output rig coordinates back to body-art coordinates (inverse deformation)."""
     x, y = gx, gy - pose.body_drop
@@ -445,16 +455,16 @@ def _source_grid(pose: RigPose, gx: np.ndarray, gy: np.ndarray) -> tuple[np.ndar
     x = x + (x - 73.0) * 0.08 * waist_band
     # Skirt: natural mini-skirt length, with gravity-reactive hem drape, flare & pleat flutter
     below = np.maximum(0.0, y - WAIST_Y)
-    u_below = np.clip(below / 56.0, 0.0, 1.35)
+    hem_scale = _skirt_hem_scale(pose)
+    u_below = np.clip(below / (56.0 * hem_scale), 0.0, 1.35)
     flare = pose.skirt_flare
     grav = max(0.0, min(1.0, pose.skirt_gravity))
     if abs(flare) > 1e-3 or grav > 1e-3:
         bell = (flare * 0.52 + grav * 0.16) * (u_below**1.12)
         x = CENTER_X + (x - CENTER_X) / (1.0 + bell)
-    sway_curve = (below / 64.0) ** 1.35 * (below > 0)
+    sway_curve = (u_below * (56.0 / 64.0)) ** 1.35
     x = x - pose.skirt * sway_curve
-    eff_stretch = max(0.78, SKIRT_STRETCH * (1.0 - flare * 0.20 - grav * 0.09))
-    y = np.where(below > 0, WAIST_Y + below / eff_stretch, y)
+    y = np.where(below > 0, WAIST_Y + below / hem_scale, y)
     if (grav > 1e-3 or abs(pose.skirt_wave) > 1e-3) and np.any(below > 0):
         # Gravity gently arches the outer pleated hem toward the waist when inverted,
         # and pleat flutter ripples organically across the hem during spins and flips.
@@ -651,9 +661,9 @@ def _draw_skirt_underside(pen: _Pen, pose: RigPose) -> None:
     if flare <= 0.14 and grav <= 0.10:
         return
     bell = 1.0 + (flare * 0.52 + grav * 0.16) * 0.88
-    eff_stretch = max(0.78, SKIRT_STRETCH * (1.0 - flare * 0.20 - grav * 0.09))
-    waist_y = WAIST_Y + pose.body_drop + 16.0
-    hem_y = WAIST_Y + 41.0 * eff_stretch - grav * 2.5 + pose.body_drop
+    hem_scale = _skirt_hem_scale(pose)
+    waist_y = WAIST_Y + pose.body_drop + 16.0 * hem_scale
+    hem_y = WAIST_Y + 41.0 * hem_scale - grav * 2.5 + pose.body_drop
     sway = pose.skirt * 0.82
     left_x = CENTER_X - 36.0 * bell + sway
     right_x = CENTER_X + 39.0 * bell + sway
@@ -664,7 +674,7 @@ def _draw_skirt_underside(pen: _Pen, pose: RigPose) -> None:
     for i in range(1, 8):
         u = i / 8.0
         px = left_x + (right_x - left_x) * u
-        arch = math.sin(u * math.pi) * (4.0 + grav * 3.0)
+        arch = math.sin(u * math.pi) * (4.0 + grav * 3.0) * hem_scale
         pts.append((px, hem_y + arch))
     pts.extend([
         (right_x, hem_y - 3.0),
@@ -673,24 +683,25 @@ def _draw_skirt_underside(pen: _Pen, pose: RigPose) -> None:
     pen.polygon(pts, _SKIRT_INNER_SHADE, outline=1.0)
 
 
-def _draw_safety_shorts(pen: _Pen, pose: RigPose) -> None:
-    """Draw modest dark-navy athletic undershorts over the hip roots when the skirt flares/inverts."""
-    if pose.skirt_gravity <= 0.12 and pose.skirt_flare <= 0.26:
+def _draw_hips(pen: _Pen, pose: RigPose) -> None:
+    """Paint the skin and pink tuft beneath the skirt's foreground pleats."""
+    if pose.skirt_gravity < 0.55:
         return
-    hip_l = (HIPS[0][0], HIPS[0][1] + pose.body_drop)
-    hip_r = (HIPS[1][0], HIPS[1][1] + pose.body_drop)
-    # Pelvis bridge in matching deep navy
-    pen.tapered([(hip_l, 31.0), (hip_r, 31.0)], _SKIRT_INNER)
-    for idx, foot in enumerate((pose.far_foot, pose.near_foot)):
-        hip = (HIPS[idx][0], HIPS[idx][1] + pose.body_drop)
-        knee, _ankle = solve_leg(hip, (CENTER_X + foot.x, GROUND_Y - ANKLE_H - foot.lift))
-        t_nx, t_ny = _segment_back_normal(hip, knee)
-        samples: list[tuple[Point, float]] = []
-        for t, bulge, w in ((0.0, 0.2, 31.0), (0.08, 0.9, 34.5), (0.14, 1.4, 36.5)):
-            p = _lerp_pt(hip, knee, t)
-            samples.append(((p[0] + t_nx * bulge, p[1] + t_ny * bulge), w))
-        pen.tapered(samples, _INK, grow=1.0, cap_start=False)
-        pen.tapered(samples, _SKIRT_INNER, cap_start=False)
+    y = HIPS[0][1] + pose.body_drop
+    pen.tapered([((HIPS[0][0] + 5.0, y), 22.0), ((HIPS[1][0] - 6.0, y), 23.0)], _SKIN)
+    x = CENTER_X - 4.0
+    pen.polygon(
+        [(x + dx, y + dy) for dx, dy in (
+            (-10, 0), (-8, -3), (-4, -2), (-2, -4), (2, -2), (6, -3), (10, 0),
+            (6, 4), (3, 5), (1, 8), (-3, 5), (-6, 4),
+        )],
+        (*PUBIC_HAIR_PINK, 255),
+        outline=0.8,
+    )
+    pen.draw.line(
+        [pen.px((x - 6.0, y)), pen.px((x - 2.0, y + 1.0)), pen.px((x + 1.0, y))],
+        fill=_PUBIC_HAIR_LIGHT, width=max(1, round(1.5 * pen.scale)),
+    )
 
 
 def _draw_leg(pen: _Pen, pose: RigPose, idx: int) -> None:
@@ -744,8 +755,11 @@ def _draw_leg(pen: _Pen, pose: RigPose, idx: int) -> None:
 def _draw_arm(canvas: Image.Image, pen: _Pen, pose: RigPose, idx: int) -> None:
     arm = pose.near_arm if idx else pose.far_arm
     shoulder = _forward(pose, *SHOULDERS[idx])
-    elbow = _limb_point(shoulder, UPPER_ARM, arm.upper - (pose.lean * 0.4))
-    wrist = _limb_point(elbow, FOREARM, arm.fore)
+    # Reach through the shoulders and elbows to put the palms below the head in a handstand.
+    elbow = _limb_point(shoulder, UPPER_ARM + 8.0 * pose.palm_support, arm.upper - (pose.lean * 0.4))
+    shoulder_x, shoulder_y = SHOULDERS[idx]
+    palm_balance = shoulder_y - 107.5 + (shoulder_x - CENTER_X) * math.sin(math.radians(pose.body_rot))
+    wrist = _limb_point(elbow, FOREARM + (13.0 + palm_balance) * pose.palm_support, arm.fore)
     chain = _soft_chain(shoulder, elbow, wrist, (11.5, 12.0, 8.2))
 
     sprite, (wx, wy), base_angle = _hand_sprite(arm.hand, pen.scale)
@@ -927,7 +941,7 @@ def draw_rig(pose: RigPose, height: int) -> tuple[Image.Image, Point]:
     _draw_skirt_underside(pen, local_pose)
     _draw_leg(pen, local_pose, 0)
     _draw_leg(pen, local_pose, 1)
-    _draw_safety_shorts(pen, local_pose)
+    _draw_hips(pen, local_pose)
     canvas.alpha_composite(_warp(_body_texture(*key), body_mesh, size))
     pen.draw = ImageDraw.Draw(canvas)
     _draw_bust(canvas, pen, local_pose)
@@ -967,6 +981,11 @@ def draw_rig(pose: RigPose, height: int) -> tuple[Image.Image, Point]:
     )
     ax = (ax_s / _SUPERSAMPLE) * squash
     ay = (ay_s / _SUPERSAMPLE + air_shift * out_scale) * local_pose.stretch
+    floor_support = max(local_pose.palm_support, local_pose.head_support)
+    if floor_support > 0.0:
+        contact = img.getchannel("A").point(lambda alpha: 255 if alpha >= 128 else 0).getbbox()
+        if contact:
+            ay += (contact[3] - ay) * floor_support
     if local_pose.turn < 0:
         img = img.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
         ax = w - ax

@@ -769,7 +769,7 @@ _WAIFU_EVENT_KINDS = frozenset(
 
 
 _STRIDE_PX = 54.0  # on-screen distance between two footsteps
-_ACRO_POSE_SET = frozenset({"backflip", "cartwheel", "handstand", "twirl"})
+_ACRO_POSE_SET = frozenset({"backflip", "cartwheel", "handstand", "headstand", "twirl"})
 
 
 def _screen_x_to_pan(cursor_pos: tuple[int, int] | None, screen_w: int) -> float:
@@ -802,7 +802,7 @@ def _match_voice_to_speech(
         return "waifu_wave"
     if pose == "cartwheel" or "wiii" in s or "kärrynpyörä" in s:
         return "waifu_whee"
-    if pose == "handstand" or "käsilläseisonta" in s:
+    if pose in {"handstand", "headstand"} or "käsilläseisonta" in s or "päälläseisonta" in s:
         return "waifu_tada"
     if pose == "backflip" or "kyaa" in s or "voltti" in s:
         return "waifu_kyaa"
@@ -1135,7 +1135,10 @@ def extract_sound_events(
                 "handstand": ("waifu_tada", 0.04, 0.08, 0.24, 1.06, True, 1.02),
                 "twirl": ("waifu_ehehe", 0.10, 0.13, 0.40, 0.57, True, 1.12),
             }
-            v_kind, jump_dt, whoosh_dt, whoosh_dur, land_dt, add_sparkle, b_pitch = acro_spec[kf.waifu_pose]
+            balance_pose = kf.waifu_pose in {"handstand", "headstand"}
+            v_kind, jump_dt, whoosh_dt, whoosh_dur, land_dt, add_sparkle, b_pitch = acro_spec[
+                "handstand" if balance_pose else kf.waifu_pose
+            ]
             events.append(SoundEvent(time_s=t + jump_dt, kind="acro_jump", pan=w_pan, gain=0.18, pitch=b_pitch))
             events.append(
                 SoundEvent(
@@ -1148,9 +1151,9 @@ def extract_sound_events(
                 )
             )
             if add_sparkle:
-                sp_dt = 0.26 if kf.waifu_pose == "handstand" else 0.18
+                sp_dt = 0.26 if balance_pose else 0.18
                 events.append(SoundEvent(time_s=t + sp_dt, kind="sparkle_chime", pan=w_pan, gain=0.16))
-            voice_dt = 0.22 if kf.waifu_pose == "handstand" else 0.04
+            voice_dt = 0.22 if balance_pose else 0.04
             if _emit_waifu(t + voice_dt, v_kind, pan=w_pan, gain=0.98, min_gap=0.32):
                 emitted_waifu = True
             if t + land_dt < total_duration_s - 0.04:

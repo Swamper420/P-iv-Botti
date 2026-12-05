@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+from collections import Counter
 import math
 import unittest
 
+import numpy as np
+
 from bot.rendering import Card, Theme
-from bot.rendering.animator import _prepare_performance
+from bot.rendering.animator import _pick_acro_trick, _prepare_performance
+from bot.rendering.desktop_state import DesktopState
 from bot.rendering.waifu_actor import POSES, WaifuActor, plan_walk
 from bot.rendering.waifu_rig import SHIN, THIGH, RigPose, draw_rig, solve_leg
 
@@ -190,6 +194,79 @@ class WaifuActorTests(unittest.TestCase):
                 160,
             )[0].tobytes()
             self.assertNotEqual(base, draped)
+
+    def test_inverted_skirt_reveals_pink_hair_then_covers_it(self) -> None:
+        def pink_pixels(rig: RigPose) -> int:
+            sprite, _anchor = draw_rig(rig, HEIGHT)
+            r, g, b, a = np.asarray(sprite, dtype=np.int16).transpose(2, 0, 1)
+            return int(np.count_nonzero((r - g > 85) & (r - b > 30) & (b - g > 25) & (a > 200)))
+
+        for facing in ("left", "right"):
+            for pose in ("backflip", "handstand", "headstand", "twirl"):
+                with self.subTest(facing=facing, pose=pose):
+                    actor = _actor(facing=facing)
+                    idle = actor.step(x=700, facing=facing, pose="idle")
+                    rigs = [actor.step(x=700, facing=facing, pose=pose) for _ in range(32)]
+                    self.assertEqual(pink_pixels(idle), 0)
+                    self.assertEqual(pink_pixels(rigs[-1]), 0)
+                    if pose == "twirl":
+                        self.assertEqual(pink_pixels(max(rigs, key=lambda rig: rig.skirt_flare)), 0)
+                    else:
+                        self.assertGreater(pink_pixels(max(rigs, key=lambda rig: rig.skirt_gravity)), 8)
+
+    def test_handstand_renders_palm_support_with_head_clearance(self) -> None:
+        actor = _actor()
+        actor.step(x=700, facing="left", pose="idle")
+        rigs = [actor.step(x=700, facing="left", pose="handstand") for _ in range(32)]
+        held = [rig for rig in rigs if rig.palm_support == 1.0]
+        self.assertGreaterEqual(len(held), 12)
+        for rig in held[::3]:
+            sprite, (center_x, floor_y) = draw_rig(rig, HEIGHT)
+            rows, cols = np.where(np.asarray(sprite.getchannel("A")) >= 128)
+            self.assertLessEqual(floor_y - rows[cols < center_x - 12].max(), 5)
+            self.assertLessEqual(floor_y - rows[cols > center_x + 12].max(), 5)
+            self.assertGreater(floor_y - rows[np.abs(cols - center_x) < 8].max(), 5)
+
+    def test_headstand_plants_the_crown_and_lifts_the_hands(self) -> None:
+        for facing in ("left", "right"):
+            with self.subTest(facing=facing):
+                actor = _actor(facing=facing)
+                actor.step(x=700, facing=facing, pose="idle")
+                rigs = [actor.step(x=700, facing=facing, pose="headstand") for _ in range(32)]
+                held = [rig for rig in rigs if rig.body_rot == 180.0]
+                self.assertGreaterEqual(len(held), 12)
+                self.assertEqual(rigs[-1].body_rot, 0.0)
+                self.assertEqual(rigs[-1].head_support, 0.0)
+                for rig in held[::3]:
+                    self.assertEqual(rig.head_support, 1.0)
+                    self.assertEqual(rig.palm_support, 0.0)
+                    sprite, (center_x, floor_y) = draw_rig(rig, HEIGHT)
+                    rows, cols = np.where(np.asarray(sprite.getchannel("A")) >= 128)
+                    self.assertEqual(rows.max(), floor_y - 1)
+                    self.assertTrue(np.all(np.abs(cols[rows == rows.max()] - center_x) < 24))
+                    self.assertGreater(floor_y - rows[np.abs(cols - center_x) > 45].max(), 20)
+
+    def test_storyboard_rotates_in_the_headstand_for_both_formats(self) -> None:
+        card = Card(title="Päälläseisonta").add_text("Hei!")
+        state = DesktopState(action_counter=5)
+        for smooth_video in (True, False):
+            with self.subTest(smooth_video=smooth_video):
+                _renderer, _scene, keyframes, _painter = _prepare_performance(
+                    card, Theme(), smooth_video=smooth_video, desktop_state=state,
+                )
+                headstand = [frame for frame in keyframes if frame.waifu_pose == "headstand"]
+                self.assertEqual(sum(frame.duration_ms for frame in headstand), 1160)
+                if not smooth_video:
+                    self.assertGreater(len(headstand), 10)
+
+    def test_trick_rotation_favors_handstands_and_headstands(self) -> None:
+        card = Card(title="Temput").add_text("Hei!")
+        _renderer, scene, _keyframes, _painter = _prepare_performance(
+            card, Theme(), smooth_video=True, desktop_state=None,
+        )
+        poses = [_pick_acro_trick(scene, DesktopState(action_counter=i))[0] for i in range(16)]
+        self.assertEqual(poses[:8], poses[8:])
+        self.assertEqual(Counter(poses[:8]), {"handstand": 3, "headstand": 3, "backflip": 1, "twirl": 1})
 
 
 if __name__ == "__main__":
