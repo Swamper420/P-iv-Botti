@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import Counter
 import math
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -10,7 +11,7 @@ from bot.rendering import Card, Theme
 from bot.rendering.animator import _pick_acro_trick, _prepare_performance
 from bot.rendering.desktop_state import DesktopState
 from bot.rendering.waifu_actor import POSES, WaifuActor, plan_walk
-from bot.rendering.waifu_rig import SHIN, THIGH, RigPose, draw_rig, solve_leg
+from bot.rendering.waifu_rig import CENTER_X, SHIN, THIGH, RigPose, draw_rig, solve_leg
 
 HEIGHT = 270
 
@@ -267,6 +268,61 @@ class WaifuActorTests(unittest.TestCase):
         poses = [_pick_acro_trick(scene, DesktopState(action_counter=i))[0] for i in range(16)]
         self.assertEqual(poses[:8], poses[8:])
         self.assertEqual(Counter(poses[:8]), {"handstand": 3, "headstand": 3, "backflip": 1, "twirl": 1})
+
+    def test_handwalk_alternates_planted_palms_and_returns_to_feet(self) -> None:
+        for facing, direction in (("left", -1.0), ("right", 1.0)):
+            with self.subTest(facing=facing):
+                actor = _actor(facing=facing)
+                for _ in range(7):
+                    actor.step(x=700, facing=facing, pose="handwalk")
+                previous = [None, None]
+                lifts = [0.0, 0.0]
+                for i in range(1, 41):
+                    x = 700 + direction * i * 5.0
+                    rig = actor.step(x=x, facing=facing, pose="handwalk")
+                    self.assertEqual(rig.body_rot, 180.0)
+                    self.assertEqual(rig.palm_support, 1.0)
+                    self.assertIsNotNone(rig.palm_targets)
+                    self.assertEqual(min(lift for _, lift in rig.palm_targets), 0.0)
+                    for idx, (palm_x, lift) in enumerate(rig.palm_targets):
+                        lifts[idx] = max(lifts[idx], lift)
+                        if lift == 0.0:
+                            world_x = x + direction * (palm_x - CENTER_X) * actor.unit
+                            if previous[idx] is not None:
+                                self.assertAlmostEqual(world_x, previous[idx])
+                            previous[idx] = world_x
+                        else:
+                            previous[idx] = None
+                self.assertGreater(min(lifts), 15.0)
+                for _ in range(10):
+                    rig = actor.step(x=x, facing=facing, pose="handwalk_dismount")
+                self.assertEqual(rig.body_rot, 0.0)
+                self.assertEqual(rig.palm_support, 0.0)
+                self.assertEqual(min(rig.far_foot.lift, rig.near_foot.lift), 0.0)
+
+    def test_each_animated_storyboard_rolls_once_for_handwalking(self) -> None:
+        card = Card(title="Käsilläkävely").add_text("Hei!")
+        state = DesktopState(action_counter=3)
+        for smooth_video in (True, False):
+            for value in range(3):
+                with self.subTest(smooth_video=smooth_video, value=value):
+                    with patch("bot.rendering.animator.randrange", return_value=value) as choose:
+                        _renderer, scene, frames, _painter = _prepare_performance(
+                            card, Theme(), smooth_video=smooth_video, desktop_state=state,
+                        )
+                    choose.assert_called_once_with(3)
+                    handwalk = [frame for frame in frames if frame.waifu_pose == "handwalk"]
+                    if value == 0:
+                        self.assertGreater(len(handwalk), 10)
+                        self.assertLess(handwalk[0].waifu_x, handwalk[-1].waifu_x)
+                        self.assertLess(handwalk[-1].waifu_x, scene.waifu_anchor_x)
+                        landing_index = frames.index(handwalk[-1]) + 1
+                        landing = frames[landing_index]
+                        self.assertEqual(landing.waifu_pose, "handwalk_dismount")
+                        self.assertEqual(landing.waifu_x, handwalk[-1].waifu_x)
+                        self.assertTrue(any(frame.waifu_x == scene.waifu_anchor_x for frame in frames[landing_index:]))
+                    else:
+                        self.assertFalse(handwalk)
 
 
 if __name__ == "__main__":

@@ -1041,7 +1041,7 @@ def extract_sound_events(
                 if _emit_waifu(t + 0.08, "waifu_uwu", pan=w_pan, gain=0.98, min_gap=0.42):
                     emitted_waifu = True
 
-        # --- Cushioned sneaker footsteps synced to actual on-ground travel ---
+        # --- Floor contacts synced to actual travel ---
         cur_wx = getattr(kf, "waifu_x", None)
         prev_wx = getattr(prev, "waifu_x", None) if prev is not None else None
         if (
@@ -1055,7 +1055,8 @@ def extract_sound_events(
                 walked_px = 0.0
                 step_pitch = 0.94 if (step_idx % 2 == 0) else 1.08
                 step_idx += 1
-                events.append(SoundEvent(time_s=t, kind="footstep", pan=w_pan, gain=0.12, pitch=step_pitch))
+                gain = 0.07 if kf.waifu_pose == "handwalk" else 0.12
+                events.append(SoundEvent(time_s=t, kind="footstep", pan=w_pan, gain=gain, pitch=step_pitch))
 
         # --- Picture & Fax Viewer click + voice reaction ---
         if kf.gallery_pressed and (prev is None or prev.gallery_pressed != kf.gallery_pressed):

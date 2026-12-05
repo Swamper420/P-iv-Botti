@@ -20,12 +20,16 @@ from bot.rendering.waifu_rig import (
     HIP_HEIGHT,
     HIPS,
     LEG_REACH,
+    SHOULDERS,
     ArmPose,
     FootPose,
+    Point,
     RigPose,
 )
 
 STEP_DT = 1.0 / 24.0
+HANDWALK_KICK_UP_S = 0.26
+HANDWALK_DISMOUNT_S = 0.30
 
 
 @dataclass(frozen=True)
@@ -60,13 +64,16 @@ POSES: dict[str, PoseTarget] = {
     "backflip": PoseTarget(far=(14.0, 166.0, "peace"), near=(-18.0, -28.0, "open"), expression="joy", tilt=-3.0),
     "cartwheel": PoseTarget(far=(168.0, 174.0, "open"), near=(-168.0, -174.0, "open"), expression="joy"),
     "handstand": PoseTarget(far=(172.0, 176.0, "open"), near=(-172.0, -176.0, "open"), expression="joy"),
+    "handwalk": PoseTarget(far=(172.0, 178.0, "open"), near=(-172.0, -178.0, "open"), expression="joy"),
     "headstand": PoseTarget(far=(66.0, 148.0, "open"), near=(-66.0, -148.0, "open"), expression="joy"),
     "twirl": PoseTarget(far=(24.0, 158.0, "open"), near=(-28.0, -148.0, "open"), expression="joy", tilt=-2.0),
 }
 
 _HOP_POSES = {"happy": 17.0, "startled": 9.0}
 _BALANCE_POSES = frozenset({"handstand", "headstand"})
-_ACRO_POSES = _BALANCE_POSES | {"backflip", "cartwheel", "twirl"}
+_HANDWALK_POSES = frozenset({"handwalk", "handwalk_dismount"})
+_SUPPORTED_ACRO_POSES = _BALANCE_POSES | _HANDWALK_POSES
+_ACRO_POSES = _SUPPORTED_ACRO_POSES | {"backflip", "cartwheel", "twirl"}
 _HOP_CROUCH_S, _HOP_AIR_S, _HOP_LAND_S = 0.13, 0.36, 0.16
 
 
@@ -83,6 +90,7 @@ class _AcroFrame:
     skirt_flare: float = 0.0
     landing_impulse: float = 0.0
     head_drop: float = 0.0
+    palm_targets: tuple[Point, Point] | None = None
 
 
 def pose_target(name: str) -> PoseTarget:
@@ -191,6 +199,7 @@ class WaifuActor:
         self._acro_t: float = 0.0
         self._acro_landed: bool = False
         self._acro_base_dir: float = 1.0
+        self._handwalk_start_x = self.x
         self._last_lift = 0.0
         self._last_body_rot = 0.0
         self._last_pelvis_y = 0.6
@@ -248,6 +257,9 @@ class WaifuActor:
         self.x = float(x)
         if pose != self.pose_name:
             self.pose_name = pose
+            if self._acro_kind == "handwalk" and pose not in _ACRO_POSES:
+                self._acro_kind = "handwalk_dismount"
+                self._acro_t = 0.0
             if pose in _ACRO_POSES:
                 self._acro_kind = pose
                 self._acro_t = 0.0
@@ -257,6 +269,8 @@ class WaifuActor:
                 self._bust_y.velocity += 34.0
                 self._bust_y_r.velocity += 30.0
                 self._thigh_jiggle.velocity += 18.0
+                if pose == "handwalk":
+                    self._handwalk_start_x = self.x
             elif pose in _HOP_POSES:
                 self._hop_t, self._hop_height = 0.0, _HOP_POSES[pose]
                 self._hop_landed = False
@@ -399,7 +413,7 @@ class WaifuActor:
 
         look_x, look_y = self._gaze(target, look_at, dt)
         floor_support = 0.0
-        if self._acro_kind in _BALANCE_POSES:
+        if self._acro_kind in _SUPPORTED_ACRO_POSES:
             floor_support = 1.0 - _clamp((abs(body_rot - 180.0) - 6.0) / 42.0, 0.0, 1.0)
         self.rig = RigPose(
             far_arm=ArmPose(self._arms[0][0].value, self._arms[0][1].value, self._hands[0]),
@@ -428,8 +442,9 @@ class WaifuActor:
             skirt_flare=_clamp(skirt_flare, -0.10, 0.42),
             skirt_gravity=_clamp(skirt_gravity, 0.0, 1.0),
             skirt_wave=_clamp(skirt_wave, -3.2, 3.2),
-            palm_support=floor_support if self._acro_kind == "handstand" else 0.0,
+            palm_support=0.0 if self._acro_kind == "headstand" else floor_support,
             head_support=floor_support if self._acro_kind == "headstand" else 0.0,
+            palm_targets=acro.palm_targets if acro is not None else None,
         )
         return self.rig
 
@@ -574,6 +589,9 @@ class WaifuActor:
             self._acro_kind = None
             return None
 
+        if kind in _HANDWALK_POSES:
+            return self._step_handwalk(t, dismount=kind == "handwalk_dismount")
+
         if kind in _BALANCE_POSES:
             up_s, hold_s, down_s = 0.26, 0.60, 0.28
             on_head = kind == "headstand"
@@ -685,6 +703,47 @@ class WaifuActor:
 
         self._acro_kind = None
         return None
+
+    def _step_handwalk(self, t: float, *, dismount: bool) -> _AcroFrame | None:
+        if dismount and t >= HANDWALK_DISMOUNT_S:
+            self._acro_kind = None
+            return None
+
+        progress = 1.0 - t / HANDWALK_DISMOUNT_S if dismount else min(1.0, t / HANDWALK_KICK_UP_S)
+        raised = progress * progress * (3.0 - 2.0 * progress)
+        lift = 16.0 * raised
+        target = POSES["idle" if dismount and progress < 0.5 else "handwalk"]
+        distance = abs(self.x - self._handwalk_start_x) / self.unit
+        stride = 96.0
+        stance = 0.55
+        half_step = stride * stance / 2.0
+        palms: list[Point] = []
+        for idx, (shoulder_x, _shoulder_y) in enumerate(SHOULDERS):
+            phase = (distance / stride + idx * 0.5) % 1.0
+            if phase < stance:
+                # Cancel the body's advance so this palm stays in the same world position.
+                palms.append((shoulder_x + half_step - stride * phase, 0.0))
+            else:
+                swing = (phase - stance) / (1.0 - stance)
+                ease = swing * swing * (3.0 - 2.0 * swing)
+                palms.append((shoulder_x + half_step * (2.0 * ease - 1.0), 24.0 * math.sin(math.pi * swing)))
+
+        kick = math.sin(math.tau * distance / stride) * raised
+        # Tuck the knees as she rotates forward off her palms at the end of the walk.
+        tuck = 60.0 * math.sin(progress * math.pi) if dismount else 0.0
+        body_rot = 360.0 - 180.0 * raised if dismount else 180.0 * raised
+        return _AcroFrame(
+            lift=lift,
+            body_rot=body_rot,
+            arms=(target.far, target.near),
+            legs=(
+                FootPose(x=-10.5 + 13.0 * kick, lift=lift + tuck + 15.0 * max(0.0, kick), pitch=-18.0 * raised),
+                FootPose(x=10.5 - 13.0 * kick, lift=lift + tuck + 15.0 * max(0.0, -kick), pitch=-18.0 * raised),
+            ),
+            skirt_flare=0.24 * raised,
+            head_drop=6.0 * raised,
+            palm_targets=(palms[0], palms[1]),
+        )
 
     def _step_hop(self, dt: float) -> tuple[float, float, float]:
         """Anticipation crouch, ballistic arc, soft landing. Returns (lift, stretch, landing_impulse)."""

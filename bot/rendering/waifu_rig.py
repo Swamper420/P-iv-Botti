@@ -116,6 +116,7 @@ class RigPose:
     skirt_wave: float = 0.0  # subtle hem pleat ripple in rig px during flips & sway
     palm_support: float = 0.0  # handstand weight transfer from free rotation to the palms
     head_support: float = 0.0  # headstand weight transfer from free rotation to the crown
+    palm_targets: tuple[Point, Point] | None = None  # hand-walk wrist x and lift above the floor
 
 
 def _smooth(edge0: float, edge1: float, value: np.ndarray) -> np.ndarray:
@@ -393,16 +394,20 @@ def _limb_point(origin: Point, length: float, angle_deg: float) -> Point:
 
 def solve_leg(hip: Point, ankle: Point) -> tuple[Point, Point]:
     """Two-bone IK. Returns (knee, reachable ankle); the knee always bends toward her front."""
-    dx, dy = ankle[0] - hip[0], ankle[1] - hip[1]
+    return _solve_limb(hip, ankle, THIGH, SHIN, bend=1.0)
+
+
+def _solve_limb(root: Point, target: Point, upper: float, lower: float, *, bend: float) -> tuple[Point, Point]:
+    dx, dy = target[0] - root[0], target[1] - root[1]
     dist = math.hypot(dx, dy) or 1e-6
-    reach = min(dist, THIGH + SHIN - 0.01)
+    reach = min(dist, upper + lower - 0.01)
     ux, uy = dx / dist, dy / dist
-    ankle = (hip[0] + ux * reach, hip[1] + uy * reach)
-    along = (THIGH * THIGH - SHIN * SHIN + reach * reach) / (2.0 * reach)
-    off = math.sqrt(max(0.0, THIGH * THIGH - along * along))
+    end = (root[0] + ux * reach, root[1] + uy * reach)
+    along = (upper * upper - lower * lower + reach * reach) / (2.0 * reach)
+    off = math.sqrt(max(0.0, upper * upper - along * along)) * bend
     # Perpendicular pointing to screen-left (her front)
     px, py = (-uy, ux) if -uy < 0 else (uy, -ux)
-    return (hip[0] + ux * along + px * off, hip[1] + uy * along + py * off), ankle
+    return (root[0] + ux * along + px * off, root[1] + uy * along + py * off), end
 
 
 def _forward(pose: RigPose, x: float, y: float) -> Point:
@@ -760,11 +765,18 @@ def _draw_arm(canvas: Image.Image, pen: _Pen, pose: RigPose, idx: int) -> None:
     shoulder_x, shoulder_y = SHOULDERS[idx]
     palm_balance = shoulder_y - 107.5 + (shoulder_x - CENTER_X) * math.sin(math.radians(pose.body_rot))
     wrist = _limb_point(elbow, FOREARM + (13.0 + palm_balance) * pose.palm_support, arm.fore)
+    hand_angle = arm.fore
+    if pose.palm_targets is not None and pose.palm_support > 0.0:
+        palm_x, lift = pose.palm_targets[idx]
+        target = _lerp_pt(wrist, (palm_x, pose.body_drop + 16.0 + lift), pose.palm_support)
+        elbow, wrist = _solve_limb(shoulder, target, 50.0, 49.0, bend=-1.0 if idx else 1.0)
+        upright_angle = math.copysign(180.0, arm.fore)
+        hand_angle += (upright_angle - hand_angle) * pose.palm_support
     chain = _soft_chain(shoulder, elbow, wrist, (11.5, 12.0, 8.2))
 
     sprite, (wx, wy), base_angle = _hand_sprite(arm.hand, pen.scale)
     natural = {"mouse": 15.0}.get(arm.hand, 0.0)
-    spin = -(arm.fore + natural - base_angle)
+    spin = -(hand_angle + natural - base_angle)
     rotated = sprite.rotate(spin, resample=Image.Resampling.BICUBIC)
     if arm.hand == "mouse":
         _draw_mouse_cord(pen, wrist, arm.fore + natural)

@@ -19,6 +19,7 @@ from io import BytesIO
 import logging
 import math
 from pathlib import Path
+from random import randrange
 import shutil
 import subprocess
 import tempfile
@@ -31,7 +32,7 @@ from bot.rendering.engine import CardRenderer, DesktopScene
 from bot.rendering.models import XP_THEME, Card, Theme
 from bot.rendering.sound import SAMPLE_RATE, build_xp_soundtrack_wav
 from bot.rendering.waifu import draw_waifu_frame
-from bot.rendering.waifu_actor import STEP_DT, WaifuActor, plan_walk
+from bot.rendering.waifu_actor import HANDWALK_DISMOUNT_S, HANDWALK_KICK_UP_S, STEP_DT, WaifuActor, plan_walk
 from bot.rendering.waifu_rig import PUBIC_HAIR_PINK
 from bot.rendering.xp_chrome import draw_xp_cursor, get_xp_window_close_rect
 
@@ -248,6 +249,7 @@ def _add_waifu_walk(
     waifu_speech: str | None = None,
     tick_offset: int = 0,
     acro_cartwheel: bool = False,
+    handwalk: bool = False,
     **desktop: object,
 ) -> None:
     """Walk her to ``wx1`` at a natural pace, moving the cursor as she arrives."""
@@ -256,10 +258,28 @@ def _add_waifu_walk(
     path = [float(wx1)]
     if scene.show_waifu and abs(wx1 - wx0) >= 6:
         dt = STEP_DT if smooth_video else step_ms / 1000.0
-        path = plan_walk(wx0, wx1, dt, height=scene.waifu_height)
+        # More positions along the same route slow the hand walk at the output frame rate.
+        path = plan_walk(wx0, wx1, dt * 0.70 if handwalk else dt, height=scene.waifu_height)
     path += [float(wx1)] * max(0, glide - len(path))
     total = len(path)
     travel_facing = "right" if wx1 > wx0 else "left"
+    dismount_at = 0
+    handwalk_speech = "Wiii~ Käsilläkävely!"
+    if handwalk:
+        # Leave space for the dismount before she reaches the edge of the desktop.
+        landing_room = scene.waifu_height * 0.12
+        dismount_at = next(i for i, wx in enumerate(path, start=1) if abs(wx1 - wx) <= landing_room)
+        frames.append(
+            _Keyframe(
+                duration_ms=round(HANDWALK_KICK_UP_S * 1000),
+                cursor_pos=p0,
+                waifu_pose="handwalk",
+                waifu_speech=handwalk_speech,
+                waifu_x=wx0,
+                waifu_facing=travel_facing,
+                **desktop,
+            )
+        )
     cartwheel_span: tuple[int, int] | None = None
     if acro_cartwheel and smooth_video and scene.show_waifu and abs(wx1 - wx0) >= 165 and total >= 22:
         cw_len = 17
@@ -271,6 +291,8 @@ def _add_waifu_walk(
         in_cw = cartwheel_span is not None and cartwheel_span[0] <= i < cartwheel_span[1] and not arrived
         pose = "cartwheel" if in_cw else (end_pose if arrived else "walk")
         speech = "Wiii~ Kärrynpyörä!" if in_cw else waifu_speech
+        if i <= dismount_at:
+            pose, speech = "handwalk", handwalk_speech
         frames.append(
             _Keyframe(
                 duration_ms=step_ms,
@@ -282,10 +304,19 @@ def _add_waifu_walk(
                 waifu_pose=pose,
                 waifu_speech=speech,
                 waifu_x=int(round(wx)),
-                waifu_facing=end_facing if arrived else travel_facing,
+                waifu_facing=end_facing if arrived and i > dismount_at else travel_facing,
                 **desktop,
             )
         )
+        if i == dismount_at:
+            frames.append(
+                replace(
+                    frames[-1],
+                    duration_ms=round(HANDWALK_DISMOUNT_S * 1000),
+                    waifu_pose="handwalk_dismount",
+                    waifu_speech=waifu_speech,
+                )
+            )
 
 
 def _add_opening(
@@ -480,7 +511,8 @@ def _add_program_launch_intro(
             )
         )
 
-    # 4. Window pops open! Waifu walks (or cartwheels!) back to her presentation spot on the right
+    # 4. Window pops open! She walks back to her presentation spot on the right.
+    handwalk = scene.show_waifu and abs(scene.waifu_anchor_x - cur_wx) >= 165 and randrange(3) == 0
     _add_waifu_walk(
         frames,
         scene,
@@ -492,7 +524,8 @@ def _add_program_launch_intro(
         end_pose="idle",
         waifu_speech="Katsotaan!",
         tick_offset=30,
-        acro_cartwheel=(_acro_seed(scene, desktop_state) % 2 == 0),
+        acro_cartwheel=not handwalk and _acro_seed(scene, desktop_state) % 2 == 0,
+        handwalk=handwalk,
         scroll_y=0,
     )
 

@@ -624,6 +624,8 @@ class RenderingTests(unittest.TestCase):
     def test_sound_assets_and_action_matching(self) -> None:
         """All neural waifu voice WAVs exist and action SFX match sleep, close, launch, and acrobatics."""
         import time
+        from unittest.mock import patch
+
         from bot.rendering.animator import _prepare_performance
         from bot.rendering.desktop_state import DesktopState, DesktopWindowState
         from bot.rendering.sound import WAIFU_VOICES_DIR, _WAIFU_EVENT_KINDS, synthesize_xp_soundtrack
@@ -647,7 +649,8 @@ class RenderingTests(unittest.TestCase):
             cursor_y=300,
             last_active=time.time() - 4 * 3600,
         )
-        _r, scene, kfs, _p = _prepare_performance(card, Theme(), smooth_video=True, desktop_state=st)
+        with patch("bot.rendering.animator.randrange", return_value=1):
+            _r, scene, kfs, _p = _prepare_performance(card, Theme(), smooth_video=True, desktop_state=st)
         durs = [max(40, int(k.duration_ms)) for k in kfs]
         reps = [max(1, int(round(d * 24 / 1000.0))) for d in durs]
         starts, cum = [], 0
