@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from io import BytesIO
 from pathlib import Path
 from weakref import WeakValueDictionary
@@ -181,6 +182,43 @@ def _render_card_media(card: Card, theme: Theme, desktop_state: DesktopState) ->
         except Exception as exc:
             LOGGER.warning("MP4 video render failed (%s); falling back to GIF.", exc)
     return render_card_animation(card, theme, desktop_state=desktop_state)
+
+
+async def reply_with_desktop_card(
+    update: Update,
+    build_card: Callable[[DesktopState], tuple[Card, str]],
+    theme: Theme | None = None,
+    caption: str | None = None,
+    filename: str = "card.mp4",
+    max_reply_length: int = 5000,
+    parse_mode: str | None = None,
+) -> None:
+    """Like ``reply_with_card``, but builds the Card from the chat's locked DesktopState."""
+    effective_theme = theme if theme is not None else XP_THEME
+    chat_id = str(update.effective_chat.id) if update.effective_chat is not None else "default"
+    lock = _DESKTOP_LOCKS.setdefault(chat_id, asyncio.Lock())
+    async with lock:
+        desktop_state = await asyncio.to_thread(load_desktop_state, chat_id)
+        card, fallback_text = build_card(desktop_state)
+        rendered = await asyncio.to_thread(_render_card_media, card, effective_theme, desktop_state)
+        is_video = rendered.mime_type == "video/mp4"
+        delivered = await reply_with_image(
+            update=update,
+            image=rendered.data,
+            caption=caption,
+            fallback_text=fallback_text,
+            filename=_ensure_ext(filename, _MEDIA_EXTENSIONS[rendered.mime_type]),
+            max_reply_length=max_reply_length,
+            parse_mode=parse_mode,
+            video_width=rendered.width if is_video else None,
+            video_height=rendered.height if is_video else None,
+            video_duration=rendered.duration if is_video else None,
+        )
+        if delivered and rendered.next_desktop_state is not None:
+            try:
+                await asyncio.to_thread(save_desktop_state, chat_id, rendered.next_desktop_state)
+            except OSError as exc:
+                LOGGER.warning("Could not persist desktop of chat %s: %s", chat_id, exc)
 
 
 async def reply_with_card(

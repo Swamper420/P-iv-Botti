@@ -24,16 +24,19 @@ When extending this project:
   - `aih.py` + `aih_logic.py`
   - `help.py` + `help_logic.py`
   - `hoi.py` + `hoi_logic.py`
+  - `kuse.py` + `kuse_logic.py` (`!kuse`: waifu walks to the left corner and pees on the poop pile, shrinking it)
   - `maraton.py` + `maraton_logic.py`
   - `muistuta.py` + `muistuta_logic.py`
   - `naama.py` + `naama_logic.py` (YOLO masks + InsightFace 3D landmarks; folds each face along its own `MirrorAxis`, YOLO pose as fallback)
   - `niilo.py` + `niilo_logic.py`
   - `paranna.py` + `paranna_logic.py`
+  - `pasko.py` + `pasko_logic.py` (`!pasko`: waifu walks to the left corner, squats and poops to get skinnier while growing the persistent poop pile)
   - `puhekuva.py` + `puhekuva_logic.py` (`x puhuu: <teksti>` on/answering a picture: TTS speech + lip-synced face warp MP4; loudness drives the jaw, spectral centroid rounds/spreads the lips, painted teeth/tongue, blinks, brow lifts, head sway; body breathing with pre-phrase inhale behind a 0.36 s lead-in, emphasis shoulder lifts, question shrug + head tilt, upper-body sway and lean-in as precomputed displacement fields from a YOLO pose `BodyRig` or one estimated from the face, plus diffeomorphic two-bone `LimbRig` capsule flow warps for detected skeleton arms, hands, and legs; voice-only fallback without a face)
   - `mine.py` + `mine_logic.py`
   - `meme.py` + `meme_logic.py`
   - `mumble.py` + `mumble_logic.py`
   - `stt.py` + `stt_logic.py`
+  - `syota.py` + `syota_logic.py` (`!syötä [ruoka]`: feeds the waifu so she gets progressively fatter)
   - `telkkari.py` + `telkkari_logic.py`
   - `tiivista.py` + `tiivista_logic.py`
   - `tts.py` + `tts_logic.py`
@@ -41,14 +44,14 @@ When extending this project:
   - `weather.py` + `weather_logic.py`
 - Shared command utilities in `bot/commands/`:
   - `common.py`: `@command_handler` decorator for chat tracking and error handling
-  - `message_utils.py`: `message_image(...)` (photo or image file of a message), `REPLY_TO_IMAGE` filter (keeps `x puhuu:` answers to pictures away from `tts`), `split_message(...)`, `reply_in_chunks(...)`, `reply_with_image(...)`, and `reply_with_card(...)` (with automatic fallback to text on upload error)
+  - `message_utils.py`: `message_image(...)` (photo or image file of a message), `REPLY_TO_IMAGE` filter (keeps `x puhuu:` answers to pictures away from `tts`), `split_message(...)`, `reply_in_chunks(...)`, `reply_with_image(...)`, `reply_with_card(...)`, and `reply_with_desktop_card(...)` (with automatic fallback to text on upload error)
 - Shared vision client in `bot/vision.py`:
   - `prepare_image_data_url(...)` (downscale + JPEG + base64 data URL) and `describe_image_with_eyes(...)` (OpenAI-compatible `/v1/chat/completions` client for Eyes, returns "" on failure)
 - Shared face landmarks in `bot/faces.py`:
   - `get_face_analyzer(...)` (cached InsightFace detection + 3D 68-point landmarks) and `detect_faces(...)` (optionally in padded/turned copies, landmarks mapped back); used by `naama` and `puhekuva`
 - Picture rendering system in `bot/rendering/`:
   - `engine.py`: 4:3 Windows XP Luna desktop on vintage CRT monitor renderer (`DesktopScene`, `render_card`, `render_text_card`, `render_table_card`) with scrollable viewport, Picture & Fax Viewer gallery stage, multi-window cascading/background snapshot windows, exact ink-bbox typography, light-surface contrast adaptation, and system font resolution
-  - `desktop_state.py`: Persistent per-chat Windows XP desktop (`storage/desktop_state.json` + real window pixels in `storage/desktop_snapshots/*.png`): open windows and z-order (`DesktopWindowState`, `DesktopState`), mouse cursor, waifu position/facing, last-active time, and close-or-cascade transitions (`plan_desktop_transition`, `load_desktop_state`, `save_desktop_state`). Every video starts on the exact desktop the previous one ended on; all formats (MP4/GIF/PNG) share it, and `reply_with_card` serializes commands per chat and saves only after the picture was delivered
+  - `desktop_state.py`: Persistent per-chat Windows XP desktop (`storage/desktop_state.json` + real window pixels in `storage/desktop_snapshots/*.png`): open windows and z-order (`DesktopWindowState`, `DesktopState`), mouse cursor, waifu position/facing, `waifu_fatness` and left-corner `poop_pile` (`compute_waifu_action_outcome`), last-active time, and close-or-cascade transitions (`plan_desktop_transition`, `load_desktop_state`, `save_desktop_state`). Every video starts on the exact desktop the previous one ended on; all formats (MP4/GIF/PNG) share it, and `reply_with_card` / `reply_with_desktop_card` serialize commands per chat and save only after the picture was delivered
   - `animator.py`: Animated 24fps H.264 MP4 (`render_card_video`, `render_card_mp4`, `RenderedVideo`), GIF (`render_card_animation`, `render_card_gif`) & PNG (`render_card_still`) storyboard engine. `_Keyframe`s describe the desktop and what the waifu does; `_FramePainter` simulates every output frame, redraws only the changed regions, and streams frames to `ffmpeg`. Choreographs closing old windows via `[X]` (raising covered ones from the taskbar first), launching programs from desktop icons with XP wireframe zoom-open, cursor glides, gallery clicks, Luna scrollbar dragging, and away-time reactions (wave / asleep). The return walk from the app icon has a one-in-three chance of being a hand walk. The per-chat trick rotation gives three slots each to handstands and headstands in every eight selections
   - `sound.py`: Procedural + pre-generated neural voice 44.1 kHz stereo WAV/AAC soundtrack synthesizer (`SoundEvent`, `extract_sound_events`, `synthesize_xp_soundtrack`, `build_xp_soundtrack_wav`) combining 16 neural Japanese waifu voice WAVs in `assets/waifu_voices/` (`waifu_uwu`, `waifu_owo`, `waifu_nyaa`, `waifu_hai`, `waifu_kyaa`, `waifu_ehehe`, `waifu_ara`, `waifu_mmm`, `waifu_error`, `waifu_wave`, `waifu_startled`, `waifu_sleep`, `waifu_whee`, `waifu_tada`, `waifu_done`, `waifu_click`) matched to speech/pose and stereo-panned to her position with sidechain ducking over CRT degauss & room hum, Suitcase Rhodes XP chimes, window open/close swooshes, taskbar/hover clicks, sneaker footsteps, acrobatic takeoff/spin/landing/bounce SFX, sparkle flourishes, mouse clicks/swishes, scrollbar ratchets, and IDE HDD seeks
   - `crt_monitor.py`: Strict 4:3 parametric beige CRT monitor SVG generator (`build_crt_monitor_svg`, `build_crt_glass_overlay_svg`, `compute_crt_4_3_geometry`, `compute_crt_geometry`, `CRTCompositor`, `composite_into_crt`), `rsvg-convert` rasterization with a 1:1 zero-dependency Pillow+NumPy fallback, and NumPy CRT scanline/vignette effects
@@ -57,6 +60,7 @@ When extending this project:
   - `waifu_rig.py`: Draws one full-body frame from a `RigPose`: head/torso/skirt of the sprite art in `assets/waifu/` bent by a deformation mesh, cel-shaded 3/4 bust + riding sailor bow, cut-out hands, IK legs with thick plush bare thighs and knee-high socks, jointed arms, painted blinks/mouths/expressions, inverted skirt folds with a pink detail beneath the foreground pleats, and floor anchoring on the palms or crown
   - `waifu_actor.py`: `WaifuActor` motion simulation (planted non-sliding footsteps, pelvis bob, arm swing, hair/skirt/bust/thigh underdamped bounce springs with footstep/hop/acrobatic impulses, breathing, blinking, talking, cursor-following eyes, hops, acrobatics, turns), with gravity-driven skirt folds through flips, distinct handstand and headstand holds, and alternating planted palms for hand walking, named `POSES`, and `plan_walk(...)`
   - `waifu.py`: Compositing of the waifu with contact shadow and pale-yellow XP Agent speech balloons (`draw_waifu_frame`, `draw_desktop_waifu`, `draw_waifu_speech_balloon`)
+  - `waifu_props.py`: Desktop props for waifu care actions (`draw_poop_pile`, `draw_piss_stream`, `draw_poop_drop`, `draw_food_prop`, `poop_pile_anchor`, `resolve_food_kind`)
   - `icons.py`: Crisp geometric vector icons (`draw_icon`, `weather_icon_name`) and PIL emoji/tofu sanitizer (`sanitize_for_pil`)
   - `models.py`: `Card`, `Badge`, `BadgeColor`, `Theme`, `XP_THEME`, `DARK_THEME` (alias), `theme_from_config(...)`, and element models (`TextElement`, `KeyValuesElement`, `TableElement` with `Badge` cells & `mono_cols`, `DividerElement`, `ProgressBarElement`, `CodeBlockElement`, `ImageElement`, `ImageGridElement`, `SectionHeaderElement`, `HeroElement`, `StatGridElement` / `StatTile`, `TimelineElement` / `TimelineItem`, `BarListElement` / `BarItem`, `RangeBarElement`, `CalloutElement`)
 - Command modules are auto-discovered in `bot/commands/__init__.py` (files ending in `_logic.py` are excluded from registration).

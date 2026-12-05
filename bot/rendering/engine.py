@@ -22,6 +22,7 @@ from bot.rendering.desktop_state import (
     DesktopState,
     DesktopWindowState,
     build_window_state_from_card,
+    compute_waifu_action_outcome,
     plan_desktop_transition,
     resolve_app_id,
 )
@@ -49,6 +50,13 @@ from bot.rendering.models import (
     TimelineElement,
 )
 from bot.rendering.waifu import draw_desktop_waifu
+from bot.rendering.waifu_props import (
+    draw_food_prop,
+    draw_piss_stream,
+    draw_poop_pile,
+    poop_pile_anchor,
+    resolve_food_kind,
+)
 from bot.rendering.xp_chrome import (
     draw_bliss_desktop,
     draw_xp_badge,
@@ -588,6 +596,12 @@ class DesktopScene:
     client_h: int
     initial_windows: tuple[DesktopWindowState, ...]
     closing_tab_rect: tuple[int, int, int, int] | None
+    initial_waifu_fatness: float = 0.0
+    final_waifu_fatness: float = 0.0
+    initial_poop_pile: float = 0.0
+    final_poop_pile: float = 0.0
+    waifu_action: str | None = None
+    waifu_action_arg: str | None = None
 
 
 class CardRenderer:
@@ -825,6 +839,12 @@ class CardRenderer:
             win_x, win_y, self.win_w, titlebar_h=self.titlebar_h, border_w=self.win_border
         )
 
+        init_fat = self.desktop_state.waifu_fatness if self.desktop_state is not None else 0.0
+        init_pile = self.desktop_state.poop_pile if self.desktop_state is not None else 0.0
+        final_fat, final_pile = compute_waifu_action_outcome(
+            self.card.waifu_action, fatness=init_fat, poop_pile=init_pile
+        )
+
         return DesktopScene(
             geo=self.geo,
             crt_enabled=self.crt_enabled,
@@ -863,6 +883,12 @@ class CardRenderer:
             client_h=avail_body_h,
             initial_windows=initial_windows,
             closing_tab_rect=self._closing_tab_rect(initial_windows),
+            initial_waifu_fatness=init_fat,
+            final_waifu_fatness=final_fat,
+            initial_poop_pile=init_pile,
+            final_poop_pile=final_pile,
+            waifu_action=self.card.waifu_action,
+            waifu_action_arg=self.card.waifu_action_arg,
         )
 
     def _closing_tab_rect(
@@ -1059,6 +1085,8 @@ class CardRenderer:
             cursor_x=cursor_pos[0] if cursor_pos else None,
             cursor_y=cursor_pos[1] if cursor_pos else None,
             last_active=time.time(),
+            waifu_fatness=scene.final_waifu_fatness,
+            poop_pile=scene.final_poop_pile,
         )
 
     def compose_desktop_layer(
@@ -1160,21 +1188,59 @@ class CardRenderer:
         waifu_speech: str | None = None,
         waifu_x: int | None = None,
         waifu_facing: str = "left",
+        waifu_fatness: float | None = None,
+        poop_pile: float | None = None,
         **layer_options: Any,
     ) -> tuple[Image.Image, tuple[int, int, int, int] | None]:
         """Compose one complete still frame (before the CRT bezel) with a settled waifu pose."""
         screen_img, thumb_rect = self.compose_desktop_layer(scene, body_canvas, **layer_options)
+        eff_pile = scene.final_poop_pile if poop_pile is None else poop_pile
+        eff_fat = scene.final_waifu_fatness if waifu_fatness is None else waifu_fatness
+        is_peeing = scene.waifu_action == "pee" and waifu_pose == "pee"
+        if eff_pile > 0.0 or is_peeing:
+            draw_poop_pile(
+                screen_img,
+                eff_pile,
+                screen_w=scene.screen_w,
+                screen_h=scene.screen_h,
+                taskbar_h=scene.taskbar_h,
+                splashing=is_peeing,
+            )
         if scene.show_waifu:
+            eff_wx = waifu_x if waifu_x is not None else scene.waifu_anchor_x
+            bottom_y = scene.screen_h - scene.taskbar_h
             draw_desktop_waifu(
                 screen_img,
                 pose=waifu_pose,
-                anchor_x=waifu_x if waifu_x is not None else scene.waifu_anchor_x,
-                bottom_y=scene.screen_h - scene.taskbar_h,
+                anchor_x=eff_wx,
+                bottom_y=bottom_y,
                 target_h=scene.waifu_height,
                 facing=waifu_facing,
                 speech=waifu_speech,
                 font_speech=self.font_small_bold,
+                fatness=eff_fat,
             )
+            if is_peeing:
+                pile_cx, pile_floor = poop_pile_anchor(scene.screen_w, scene.screen_h, scene.taskbar_h)
+                draw_piss_stream(
+                    screen_img,
+                    waifu_x=eff_wx,
+                    bottom_y=bottom_y,
+                    waifu_height=scene.waifu_height,
+                    facing=waifu_facing,
+                    target_x=pile_cx,
+                    target_y=pile_floor - 10,
+                )
+            elif scene.waifu_action == "feed" and waifu_pose == "eat":
+                draw_food_prop(
+                    screen_img,
+                    waifu_x=eff_wx,
+                    bottom_y=bottom_y,
+                    waifu_height=scene.waifu_height,
+                    facing=waifu_facing,
+                    food_kind=resolve_food_kind(scene.waifu_action_arg),
+                    bite_progress=0.35,
+                )
         if cursor_pos is not None:
             draw_xp_cursor(screen_img, cursor_pos[0], cursor_pos[1], kind=cursor_kind)
         return screen_img, thumb_rect
@@ -1204,6 +1270,23 @@ class CardRenderer:
         )
         default_pose = "sad" if scene.icon_kind == "error" else "point"
         default_speech = "Uuu... Virhe!" if scene.icon_kind == "error" else "Ole hyvä! UwU~"
+        static_wx: int | None = None
+        static_facing = "left"
+        if scene.waifu_action == "feed":
+            default_pose = "eat"
+            default_speech = "Nam nam! UwU~"
+        elif scene.waifu_action == "poop":
+            pile_cx, _ = poop_pile_anchor(scene.screen_w, scene.screen_h, scene.taskbar_h)
+            static_wx = pile_cx + 6
+            static_facing = "right"
+            default_pose = "poop"
+            default_speech = "Aah~ Helpotus!"
+        elif scene.waifu_action == "pee":
+            pile_cx, _ = poop_pile_anchor(scene.screen_w, scene.screen_h, scene.taskbar_h)
+            static_wx = pile_cx + 66
+            static_facing = "left"
+            default_pose = "pee"
+            default_speech = "Tsss~ Kasa pienenee!" if scene.initial_poop_pile > 0 else "Tsss~ Puhdasta!"
         screen_img, _ = self.compose_desktop_frame(
             scene,
             body_canvas,
@@ -1212,6 +1295,10 @@ class CardRenderer:
             cursor_kind="arrow",
             waifu_pose=default_pose,
             waifu_speech=default_speech,
+            waifu_x=static_wx,
+            waifu_facing=static_facing,
+            waifu_fatness=scene.final_waifu_fatness,
+            poop_pile=scene.final_poop_pile,
         )
 
         final_img = composite_into_crt(screen_img, scene.geo) if scene.crt_enabled else screen_img

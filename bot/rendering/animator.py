@@ -33,6 +33,14 @@ from bot.rendering.models import XP_THEME, Card, Theme
 from bot.rendering.sound import SAMPLE_RATE, build_xp_soundtrack_wav
 from bot.rendering.waifu import draw_waifu_frame
 from bot.rendering.waifu_actor import HANDWALK_DISMOUNT_S, HANDWALK_KICK_UP_S, STEP_DT, WaifuActor, plan_walk
+from bot.rendering.waifu_props import (
+    draw_food_prop,
+    draw_piss_stream,
+    draw_poop_drop,
+    draw_poop_pile,
+    poop_pile_anchor,
+    resolve_food_kind,
+)
 from bot.rendering.waifu_rig import PUBIC_HAIR_PINK
 from bot.rendering.xp_chrome import draw_xp_cursor, get_xp_window_close_rect
 
@@ -82,6 +90,10 @@ class _Keyframe:
     close_pressed: bool = False
     selected_icon_id: str | None = None
     zoom_rect: tuple[int, int, int, int] | None = None
+    waifu_fatness: float | None = None
+    poop_pile: float | None = None
+    prop_kind: str | None = None
+    prop_progress: float = 0.0
 
 
 def _ease_in_out(t: float) -> float:
@@ -512,7 +524,13 @@ def _add_program_launch_intro(
         )
 
     # 4. Window pops open! She walks back to her presentation spot on the right.
-    handwalk = scene.show_waifu and abs(scene.waifu_anchor_x - cur_wx) >= 165 and randrange(3) == 0
+    is_care_action = scene.waifu_action in ("feed", "poop", "pee")
+    handwalk = (
+        not is_care_action
+        and scene.show_waifu
+        and abs(scene.waifu_anchor_x - cur_wx) >= 165
+        and randrange(3) == 0
+    )
     _add_waifu_walk(
         frames,
         scene,
@@ -524,10 +542,223 @@ def _add_program_launch_intro(
         end_pose="idle",
         waifu_speech="Katsotaan!",
         tick_offset=30,
-        acro_cartwheel=not handwalk and _acro_seed(scene, desktop_state) % 2 == 0,
+        acro_cartwheel=not is_care_action and not handwalk and _acro_seed(scene, desktop_state) % 2 == 0,
         handwalk=handwalk,
         scroll_y=0,
     )
+
+
+def _add_waifu_care_sequence(
+    frames: list[_Keyframe],
+    scene: DesktopScene,
+    rest_pos: tuple[int, int],
+    *,
+    smooth_video: bool,
+) -> None:
+    """Choreograph !syötä (feed), !pasko (poop in left corner), or !kuse (piss on pile)."""
+    action = scene.waifu_action
+    f0, f1 = scene.initial_waifu_fatness, scene.final_waifu_fatness
+    p0, p1 = scene.initial_poop_pile, scene.final_poop_pile
+    pile_cx, _ = poop_pile_anchor(scene.screen_w, scene.screen_h, scene.taskbar_h)
+
+    if action == "feed":
+        munch_steps = 4
+        for i in range(munch_steps):
+            frac = (i + 1) / munch_steps
+            frames.append(
+                _Keyframe(
+                    duration_ms=420,
+                    cursor_pos=rest_pos,
+                    net_rx=(i % 2 == 0),
+                    net_tx=(i % 2 == 1),
+                    waifu_pose="eat",
+                    waifu_speech="Nam nam! Herkullista~" if i < 2 else "Mmh~ Lisää!",
+                    waifu_x=scene.waifu_anchor_x,
+                    waifu_facing="left",
+                    waifu_fatness=f0 + (f1 - f0) * frac,
+                    poop_pile=p0,
+                    prop_kind="food",
+                    prop_progress=min(0.95, frac * 0.9),
+                )
+            )
+        after_speech = "Uuh... Ihan täynnä!" if f1 >= 3.5 else "Mmh~ Kiitos ruoasta! UwU~"
+        frames.append(
+            _Keyframe(
+                duration_ms=950,
+                cursor_pos=rest_pos,
+                net_rx=True,
+                net_tx=False,
+                waifu_pose="happy",
+                waifu_speech=after_speech,
+                waifu_x=scene.waifu_anchor_x,
+                waifu_facing="left",
+                waifu_fatness=f1,
+                poop_pile=p1,
+            )
+        )
+        return
+
+    if action == "poop":
+        corner_x = max(56, pile_cx + 6)
+        _add_waifu_walk(
+            frames,
+            scene,
+            wx0=scene.waifu_anchor_x,
+            wx1=corner_x,
+            p0=rest_pos,
+            p1=rest_pos,
+            smooth_video=smooth_video,
+            end_facing="right",
+            end_pose="poop",
+            waifu_speech="Hätä tulee! Nurkkaan!",
+            tick_offset=50,
+            waifu_fatness=f0,
+            poop_pile=p0,
+        )
+        squat_steps = 4
+        for i in range(squat_steps):
+            frac = (i + 1) / squat_steps
+            frames.append(
+                _Keyframe(
+                    duration_ms=360,
+                    cursor_pos=rest_pos,
+                    net_rx=(i % 2 == 0),
+                    net_tx=(i % 2 == 1),
+                    waifu_pose="poop",
+                    waifu_speech="Nngh...!" if i == 0 else "*prööt* Aah~",
+                    waifu_x=corner_x,
+                    waifu_facing="right",
+                    waifu_fatness=f0 + (f1 - f0) * frac,
+                    poop_pile=p0 + (p1 - p0) * frac,
+                    prop_kind="poop_drop" if i in (1, 2) else None,
+                    prop_progress=0.35 if i == 1 else (0.85 if i == 2 else 0.0),
+                )
+            )
+        frames.append(
+            _Keyframe(
+                duration_ms=520,
+                cursor_pos=rest_pos,
+                net_rx=True,
+                net_tx=False,
+                waifu_pose="happy",
+                waifu_speech="Aah~ Paljon kevyempi!",
+                waifu_x=corner_x,
+                waifu_facing="right",
+                waifu_fatness=f1,
+                poop_pile=p1,
+            )
+        )
+        _add_waifu_walk(
+            frames,
+            scene,
+            wx0=corner_x,
+            wx1=scene.waifu_anchor_x,
+            p0=rest_pos,
+            p1=rest_pos,
+            smooth_video=smooth_video,
+            end_facing="left",
+            end_pose="idle",
+            waifu_speech="Noin~ Helpotus!",
+            tick_offset=90,
+            waifu_fatness=f1,
+            poop_pile=p1,
+        )
+        frames.append(
+            _Keyframe(
+                duration_ms=650,
+                cursor_pos=rest_pos,
+                net_rx=False,
+                net_tx=True,
+                waifu_pose="happy",
+                waifu_speech="Valmis! UwU~",
+                waifu_x=scene.waifu_anchor_x,
+                waifu_facing="left",
+                waifu_fatness=f1,
+                poop_pile=p1,
+            )
+        )
+        return
+
+    if action == "pee":
+        pee_x = max(112, pile_cx + 66)
+        has_pile = p0 > 0.02
+        _add_waifu_walk(
+            frames,
+            scene,
+            wx0=scene.waifu_anchor_x,
+            wx1=pee_x,
+            p0=rest_pos,
+            p1=rest_pos,
+            smooth_video=smooth_video,
+            end_facing="left",
+            end_pose="pee",
+            waifu_speech="Kustaan kasa pois!" if has_pile else "Nurkkaan kuselle~",
+            tick_offset=50,
+            waifu_fatness=f0,
+            poop_pile=p0,
+        )
+        pee_steps = 4
+        for i in range(pee_steps):
+            frac = (i + 1) / pee_steps
+            frames.append(
+                _Keyframe(
+                    duration_ms=380,
+                    cursor_pos=rest_pos,
+                    net_rx=(i % 2 == 0),
+                    net_tx=(i % 2 == 1),
+                    waifu_pose="pee",
+                    waifu_speech="Tsss~ Kasa sulaa!" if has_pile else "Tsss~ Puhdas nurkka!",
+                    waifu_x=pee_x,
+                    waifu_facing="left",
+                    waifu_fatness=f1,
+                    poop_pile=p0 + (p1 - p0) * frac,
+                    prop_kind="piss_stream",
+                    prop_progress=frac,
+                )
+            )
+        frames.append(
+            _Keyframe(
+                duration_ms=480,
+                cursor_pos=rest_pos,
+                net_rx=True,
+                net_tx=False,
+                waifu_pose="happy",
+                waifu_speech="Noin~ Siistimpää!" if has_pile else "Helpotus! UwU~",
+                waifu_x=pee_x,
+                waifu_facing="left",
+                waifu_fatness=f1,
+                poop_pile=p1,
+            )
+        )
+        _add_waifu_walk(
+            frames,
+            scene,
+            wx0=pee_x,
+            wx1=scene.waifu_anchor_x,
+            p0=rest_pos,
+            p1=rest_pos,
+            smooth_video=smooth_video,
+            end_facing="left",
+            end_pose="idle",
+            waifu_speech="Valmis! UwU~",
+            tick_offset=90,
+            waifu_fatness=f1,
+            poop_pile=p1,
+        )
+        frames.append(
+            _Keyframe(
+                duration_ms=650,
+                cursor_pos=rest_pos,
+                net_rx=False,
+                net_tx=True,
+                waifu_pose="happy",
+                waifu_speech="Valmis! UwU~",
+                waifu_x=scene.waifu_anchor_x,
+                waifu_facing="left",
+                waifu_fatness=f1,
+                poop_pile=p1,
+            )
+        )
 
 
 def _build_storyboard(
@@ -559,6 +790,10 @@ def _build_storyboard(
     _add_program_launch_intro(
         frames, scene, rest_pos, smooth_video=smooth_video, desktop_state=desktop_state
     )
+
+    if scene.waifu_action in ("feed", "poop", "pee") and scene.show_waifu:
+        _add_waifu_care_sequence(frames, scene, rest_pos, smooth_video=smooth_video)
+        return frames
 
     has_gallery = scene.gallery_count >= 2 and "next" in gallery_rects
 
@@ -1054,6 +1289,12 @@ class _FramePainter:
         self._layer: Image.Image | None = None
         self._layer_out: Image.Image | None = None
         self.bottom_y = scene.screen_h - scene.taskbar_h
+        self._poop_pile = scene.initial_poop_pile
+        self._time_s = 0.0
+        self._food_kind = resolve_food_kind(
+            scene.waifu_action_arg,
+            seed=desktop_state.action_counter if desktop_state else 0,
+        )
         self.actor: WaifuActor | None = None
         if scene.show_waifu:
             start_x = first_keyframe.waifu_x
@@ -1064,6 +1305,7 @@ class _FramePainter:
                 facing=first_keyframe.waifu_facing,
                 pose=first_keyframe.waifu_pose if first_keyframe.waifu_pose != "walk" else "idle",
                 seed=desktop_state.action_counter if desktop_state else 0,
+                fatness=scene.initial_waifu_fatness,
             )
 
     def body_for(self, kf: _Keyframe) -> Image.Image:
@@ -1085,7 +1327,7 @@ class _FramePainter:
         # Everything that does not change the desktop layer is blanked out of the cache key
         key = replace(
             kf, duration_ms=0, cursor_pos=None, cursor_kind="arrow", waifu_pose="", waifu_speech=None,
-            waifu_x=None, waifu_facing="",
+            waifu_x=None, waifu_facing="", waifu_fatness=None, poop_pile=None, prop_kind=None, prop_progress=0.0,
             cmd_cursor_on=kf.cmd_cursor_on if self.scene.has_code_block else True,
         )
         if key == self._layer_key:
@@ -1117,6 +1359,32 @@ class _FramePainter:
         assert self._layer is not None and self._layer_out is not None
         screen = self._layer.copy()
         touched: list[tuple[int, int, int, int]] = []
+        is_peeing = kf.prop_kind == "piss_stream"
+        pile_cx, pile_floor = poop_pile_anchor(
+            self.scene.screen_w, self.scene.screen_h, self.scene.taskbar_h
+        )
+        if self._poop_pile > 0.02 or is_peeing:
+            pile_box = draw_poop_pile(
+                screen,
+                self._poop_pile,
+                screen_w=self.scene.screen_w,
+                screen_h=self.scene.screen_h,
+                taskbar_h=self.scene.taskbar_h,
+                time_s=self._time_s,
+                splashing=is_peeing,
+            )
+            if pile_box is not None:
+                touched.append(pile_box)
+        if kf.prop_kind == "poop_drop":
+            drop_box = draw_poop_drop(
+                screen,
+                x=pile_cx,
+                start_y=self.bottom_y - self.scene.waifu_height * 0.28,
+                end_y=pile_floor - 6,
+                progress=kf.prop_progress,
+            )
+            if drop_box is not None:
+                touched.append(drop_box)
         if self.actor is not None:
             box = draw_waifu_frame(
                 screen,
@@ -1129,6 +1397,32 @@ class _FramePainter:
             )
             if box is not None:
                 touched.append(box)
+            if is_peeing:
+                piss_box = draw_piss_stream(
+                    screen,
+                    waifu_x=self.actor.x,
+                    bottom_y=self.bottom_y,
+                    waifu_height=self.scene.waifu_height,
+                    facing=self.actor.facing,
+                    target_x=pile_cx,
+                    target_y=pile_floor - 10,
+                    time_s=self._time_s,
+                )
+                if piss_box is not None:
+                    touched.append(piss_box)
+            elif kf.prop_kind == "food":
+                food_box = draw_food_prop(
+                    screen,
+                    waifu_x=self.actor.x,
+                    bottom_y=self.bottom_y,
+                    waifu_height=self.scene.waifu_height,
+                    facing=self.actor.facing,
+                    food_kind=self._food_kind,
+                    bite_progress=kf.prop_progress,
+                    time_s=self._time_s,
+                )
+                if food_box is not None:
+                    touched.append(food_box)
         if kf.cursor_pos is not None:
             cx, cy = kf.cursor_pos
             draw_xp_cursor(screen, cx, cy, kind=kf.cursor_kind)
@@ -1147,20 +1441,27 @@ class _FramePainter:
         """Simulate ``count`` output frames of ``kf``. Unchanged frames repeat the same object."""
         previous: Image.Image | None = None
         start_x = self.actor.x if self.actor is not None else 0.0
+        start_pile = self._poop_pile
+        target_pile = kf.poop_pile if kf.poop_pile is not None else start_pile
         for i in range(1, count + 1):
+            frac = i / count
+            self._time_s += self.dt
+            self._poop_pile = start_pile + (target_pile - start_pile) * frac
             if self.actor is not None:
                 self.actor.step(
-                    x=start_x + (self._target_x(kf) - start_x) * i / count,
+                    x=start_x + (self._target_x(kf) - start_x) * frac,
                     facing=kf.waifu_facing,
                     pose=kf.waifu_pose,
                     speech=kf.waifu_speech,
                     look_at=kf.cursor_pos,
                     dt=self.dt,
+                    fatness=kf.waifu_fatness,
                 )
             if last_only and i < count:
                 continue
             # Calm moments are drawn "on twos" like hand-drawn animation; action on ones
-            still = self.actor is None or (not self.actor.is_moving and i % 2 == 0)
+            prop_active = kf.prop_kind is not None or self._poop_pile >= 1.2
+            still = not prop_active and (self.actor is None or (not self.actor.is_moving and i % 2 == 0))
             if previous is None or not still:
                 previous = self.paint(kf)
             yield previous

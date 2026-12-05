@@ -117,6 +117,7 @@ class RigPose:
     palm_support: float = 0.0  # handstand weight transfer from free rotation to the palms
     head_support: float = 0.0  # headstand weight transfer from free rotation to the crown
     palm_targets: tuple[Point, Point] | None = None  # hand-walk wrist x and lift above the floor
+    fatness: float = 0.0  # 0.0 normal .. 6.0 maximum chonk from !syötä
 
 
 def _smooth(edge0: float, edge1: float, value: np.ndarray) -> np.ndarray:
@@ -456,8 +457,22 @@ def _source_grid(pose: RigPose, gx: np.ndarray, gy: np.ndarray) -> tuple[np.ndar
     chest_follow = _smooth(102.0, 114.0, y) * _smooth(148.0, 136.0, y) * _smooth(96.0, 86.0, x)
     x = x - pose.bust_x * 0.25 * chest_follow
     y = y - by_avg * 0.22 * chest_follow
-    waist_band = _smooth(135.0, 143.0, y) * _smooth(153.0, 146.0, y) * _smooth(42.0, 50.0, x) * _smooth(102.0, 92.0, x)
-    x = x + (x - 73.0) * 0.08 * waist_band
+    fat = max(0.0, min(6.0, float(pose.fatness)))
+    cinch = 0.08 * max(0.0, 1.0 - fat * 0.8)
+    if cinch > 1e-4:
+        waist_band = _smooth(135.0, 143.0, y) * _smooth(153.0, 146.0, y) * _smooth(42.0, 50.0, x) * _smooth(102.0, 92.0, x)
+        x = x + (x - 73.0) * cinch * waist_band
+    if fat > 1e-3:
+        # Smooth torso, belly, hip, and skirt expansion plus cute chubby cheeks
+        belly_v = _smooth(96.0, 128.0, y) * _smooth(218.0, 182.0, y)
+        tummy_v = _smooth(118.0, 148.0, y) * _smooth(194.0, 168.0, y)
+        widen = fat * (0.125 * belly_v + 0.095 * tummy_v)
+        x = CENTER_X + (x - CENTER_X) / (1.0 + widen)
+        x = x + fat * 2.2 * tummy_v
+        y = y - fat * 1.1 * tummy_v
+        cheek_v = _smooth(48.0, 64.0, y) * _smooth(88.0, 74.0, y)
+        cheek_widen = min(0.32, fat * 0.055) * cheek_v
+        x = FACE_CENTER[0] + (x - FACE_CENTER[0]) / (1.0 + cheek_widen)
     # Skirt: natural mini-skirt length, with gravity-reactive hem drape, flare & pleat flutter
     below = np.maximum(0.0, y - WAIST_Y)
     hem_scale = _skirt_hem_scale(pose)
@@ -481,7 +496,7 @@ def _source_grid(pose: RigPose, gx: np.ndarray, gy: np.ndarray) -> tuple[np.ndar
 
 
 # Quad mesh over the part of the canvas her head, torso and skirt can reach
-_GRID_X = np.linspace(-22.0, 182.0, 19)
+_GRID_X = np.linspace(-42.0, 202.0, 23)
 _GRID_Y = np.linspace(-24.0, 252.0, 24)
 _ART_BOX = (0.0, float(-ART_TOP), 160.0, 212.0)
 _SLEEVE_BOX = (94.0, 84.0, 127.0, 133.0)
@@ -593,11 +608,14 @@ def _segment_back_normal(a: Point, b: Point) -> Point:
 
 
 def _thick_leg_chains(
-    hip: Point, knee: Point, ankle: Point, thigh_jiggle: float = 0.0
+    hip: Point, knee: Point, ankle: Point, thigh_jiggle: float = 0.0, fatness: float = 0.0
 ) -> tuple[list[tuple[Point, float]], list[tuple[Point, float]], tuple[Point, Point]]:
     """Build smooth full-leg and knee-high-sock chains with plush anime thighs and sculpted calves."""
     t_nx, t_ny = _segment_back_normal(hip, knee)
     s_nx, s_ny = _segment_back_normal(knee, ankle)
+    fat = max(0.0, min(6.0, float(fatness)))
+    thigh_scale = 1.0 + fat * 0.085
+    calf_scale = 1.0 + fat * 0.055
 
     def thigh_pt(t: float, back_bulge: float) -> Point:
         p = _lerp_pt(hip, knee, t)
@@ -621,8 +639,8 @@ def _thick_leg_chains(
     )
     full: list[tuple[Point, float]] = []
     for t, base_bulge, base_w, j_bell in thigh_profile:
-        bulge = base_bulge + thigh_jiggle * 0.22 * j_bell
-        width = base_w + thigh_jiggle * 1.15 * j_bell
+        bulge = base_bulge + thigh_jiggle * 0.22 * j_bell + fat * 0.55 * j_bell
+        width = base_w * thigh_scale + thigh_jiggle * 1.15 * j_bell
         full.append((thigh_pt(t, bulge), width))
 
     # Smooth rounded knee bend with plush lower-thigh contour above the knee-high sock cuff
@@ -630,7 +648,7 @@ def _thick_leg_chains(
     before = thigh_pt(1.0 - k, 0.6)
     after = shin_pt(k, 0.8)
     for u, w in ((0.0, 24.4), (0.33, 22.4), (0.67, 21.8), (1.0, 22.0)):
-        full.append((_bend(before, knee, after, u), w))
+        full.append((_bend(before, knee, after, u), w * calf_scale))
 
     # Smoothly sampled sculpted calf -> slender ankle
     shin_samples = (
@@ -642,14 +660,14 @@ def _thick_leg_chains(
         (1.00, 0.0, 10.6),
     )
     for t, bulge, w in shin_samples:
-        full.append((shin_pt(t, bulge), w))
+        full.append((shin_pt(t, bulge), w * calf_scale))
 
     # Knee-high socks start right below the knee with a snug skindentation cuff band
     cuff_center = shin_pt(0.18, 0.9)
-    cuff_w = 21.4
+    cuff_w = 21.4 * calf_scale
     sock: list[tuple[Point, float]] = [(cuff_center, cuff_w)]
     for t, bulge, w in shin_samples:
-        sock.append((shin_pt(t, bulge), w))
+        sock.append((shin_pt(t, bulge), w * calf_scale))
 
     cuff_half = cuff_w / 2.0 + 0.9
     cuff_line = (
@@ -711,9 +729,11 @@ def _draw_hips(pen: _Pen, pose: RigPose) -> None:
 
 def _draw_leg(pen: _Pen, pose: RigPose, idx: int) -> None:
     foot = pose.near_foot if idx else pose.far_foot
-    hip = (HIPS[idx][0], HIPS[idx][1] + pose.body_drop)
-    knee, ankle = solve_leg(hip, (CENTER_X + foot.x, GROUND_Y - ANKLE_H - foot.lift))
-    full_chain, sock_chain, cuff_line = _thick_leg_chains(hip, knee, ankle, pose.thigh_jiggle)
+    fat = max(0.0, min(6.0, float(pose.fatness)))
+    hip_spread = (-1.0 if idx == 0 else 1.0) * fat * 1.8
+    hip = (HIPS[idx][0] + hip_spread, HIPS[idx][1] + pose.body_drop)
+    knee, ankle = solve_leg(hip, (CENTER_X + foot.x + hip_spread * 0.45, GROUND_Y - ANKLE_H - foot.lift))
+    full_chain, sock_chain, cuff_line = _thick_leg_chains(hip, knee, ankle, pose.thigh_jiggle, fatness=fat)
 
     # Outer dark ink silhouette for the entire leg
     pen.tapered(full_chain, _INK, grow=1.35)
@@ -759,7 +779,11 @@ def _draw_leg(pen: _Pen, pose: RigPose, idx: int) -> None:
 
 def _draw_arm(canvas: Image.Image, pen: _Pen, pose: RigPose, idx: int) -> None:
     arm = pose.near_arm if idx else pose.far_arm
-    shoulder = _forward(pose, *SHOULDERS[idx])
+    fat = max(0.0, min(6.0, float(pose.fatness)))
+    sh_x, sh_y = SHOULDERS[idx]
+    sh_x += (-1.0 if idx == 0 else 1.0) * fat * 1.4
+    sh_y += fat * 0.6
+    shoulder = _forward(pose, sh_x, sh_y)
     # Reach through the shoulders and elbows to put the palms below the head in a handstand.
     elbow = _limb_point(shoulder, UPPER_ARM + 8.0 * pose.palm_support, arm.upper - (pose.lean * 0.4))
     shoulder_x, shoulder_y = SHOULDERS[idx]
@@ -772,7 +796,8 @@ def _draw_arm(canvas: Image.Image, pen: _Pen, pose: RigPose, idx: int) -> None:
         elbow, wrist = _solve_limb(shoulder, target, 50.0, 49.0, bend=-1.0 if idx else 1.0)
         upright_angle = math.copysign(180.0, arm.fore)
         hand_angle += (upright_angle - hand_angle) * pose.palm_support
-    chain = _soft_chain(shoulder, elbow, wrist, (11.5, 12.0, 8.2))
+    arm_scale = 1.0 + fat * 0.075
+    chain = _soft_chain(shoulder, elbow, wrist, (11.5 * arm_scale, 12.0 * arm_scale, 8.2 * arm_scale))
 
     sprite, (wx, wy), base_angle = _hand_sprite(arm.hand, pen.scale)
     natural = {"mouse": 15.0}.get(arm.hand, 0.0)
@@ -847,12 +872,37 @@ def _arc_section(pts: Sequence[Point], start_frac: float, end_frac: float) -> li
     return [pts[i % n] for i in range(i0, i1 + 1)]
 
 
+def _draw_belly(pen: _Pen, pose: RigPose) -> None:
+    """Draw a cel-shaded round sailor-blouse tummy when she has been fed with !syötä."""
+    fat = max(0.0, min(6.0, float(pose.fatness)))
+    if fat <= 0.25:
+        return
+    t = min(1.0, (fat - 0.25) / 0.75)
+    by_avg = 0.5 * (pose.bust_y + (pose.bust_y if pose.bust_y_r is None else pose.bust_y_r))
+    cx = 66.0 - fat * 1.7 + pose.bust_x * 0.45
+    cy = 152.5 + fat * 1.3 + by_avg * 0.35
+    rx = (16.0 + fat * 5.6) * (0.72 + 0.28 * t)
+    ry = (12.0 + fat * 3.9) * (0.72 + 0.28 * t)
+    center = _forward(pose, cx, cy)
+    pts = _teardrop_pts(center[0], center[1], rx, ry, bottom_full=0.22, front_pull=-1.8)
+    pen.draw.polygon([pen.px(p) for p in pts], fill=_BLOUSE)
+    shade_w = max(2, int(round(3.6 * pen.scale)))
+    ink_w = max(2, int(round(1.45 * pen.scale)))
+    sh = _arc_section(pts, 0.08, 0.55)
+    sh_in = [(p[0] + 0.6, p[1] - 2.2) for p in sh]
+    pen.draw.line([pen.px(p) for p in sh_in], fill=_BLOUSE_SHADE, width=shade_w, joint="curve")
+    ink = _arc_section(pts, 0.08, 0.58)
+    pen.draw.line([pen.px(p) for p in ink], fill=_INK, width=ink_w, joint="curve")
+
+
 def _draw_bust(canvas: Image.Image, pen: _Pen, pose: RigPose) -> None:
     """Draw a full, cel-shaded anime sailor-blouse bust + bouncing green bow matching walk.png."""
     by_l = pose.bust_y
     by_r = pose.bust_y if pose.bust_y_r is None else pose.bust_y_r
     bx = pose.bust_x
     by_avg = 0.5 * (by_l + by_r)
+    fat = max(0.0, min(6.0, float(pose.fatness)))
+    bust_fat = 1.0 + min(fat, 5.0) * 0.055
 
     # Soft cast shadow strictly on the white blouse waist below the overhanging bust (never outside blouse or onto skirt)
     cast_y = min(145.5, 141.5 + by_avg * 0.50)
@@ -877,8 +927,8 @@ def _draw_bust(canvas: Image.Image, pen: _Pen, pose: RigPose) -> None:
     # 1) Far breast (her right, screen-left — curves boldly out from the front blouse silhouette)
     sq_l = 1.0 + by_l * 0.016
     st_l = 1.0 - by_l * 0.015
-    fl_c = _forward(pose, 52.0 + bx * 0.90, 125.0 + by_l * 0.95)
-    fl_rx, fl_ry = 16.0 * sq_l, 14.8 * st_l
+    fl_c = _forward(pose, 52.0 - fat * 1.2 + bx * 0.90, 125.0 + by_l * 0.95)
+    fl_rx, fl_ry = 16.0 * sq_l * bust_fat, 14.8 * st_l * bust_fat
     fl_pts = _teardrop_pts(fl_c[0], fl_c[1], fl_rx, fl_ry, bottom_full=0.14, front_pull=-1.3)
     pen.draw.polygon([pen.px(p) for p in fl_pts], fill=_BLOUSE)
     # Cel-shaded under-curve on far breast
@@ -892,8 +942,8 @@ def _draw_bust(canvas: Image.Image, pen: _Pen, pose: RigPose) -> None:
     # 2) Near breast (her left, screen-center-right — big, round 3/4 view with plush cel shading)
     sq_r = 1.0 + by_r * 0.016
     st_r = 1.0 - by_r * 0.015
-    nr_c = _forward(pose, 74.5 + bx * 1.00, 126.0 + by_r * 1.00)
-    nr_rx, nr_ry = 18.0 * sq_r, 16.0 * st_r
+    nr_c = _forward(pose, 74.5 + fat * 1.0 + bx * 1.00, 126.0 + by_r * 1.00)
+    nr_rx, nr_ry = 18.0 * sq_r * bust_fat, 16.0 * st_r * bust_fat
     nr_pts = _teardrop_pts(nr_c[0], nr_c[1], nr_rx, nr_ry, bottom_full=0.16, front_pull=-0.7)
     pen.draw.polygon([pen.px(p) for p in nr_pts], fill=_BLOUSE)
     # Cool periwinkle under-bust & cleavage crescent shadow matching walk.png's blouse shading
@@ -956,6 +1006,7 @@ def draw_rig(pose: RigPose, height: int) -> tuple[Image.Image, Point]:
     _draw_hips(pen, local_pose)
     canvas.alpha_composite(_warp(_body_texture(*key), body_mesh, size))
     pen.draw = ImageDraw.Draw(canvas)
+    _draw_belly(pen, local_pose)
     _draw_bust(canvas, pen, local_pose)
     _draw_arm(canvas, pen, local_pose, 1)
     canvas.alpha_composite(_warp(_sleeve_texture(key[0]), sleeve_mesh, size))

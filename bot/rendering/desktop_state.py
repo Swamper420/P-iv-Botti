@@ -41,7 +41,44 @@ MAX_OPEN_WINDOWS = 3
 SNAPSHOT_DIR_NAME = "desktop_snapshots"
 _SNAPSHOT_NAME = re.compile(r"[0-9a-f]{12}_[0-9a-f]{16}\.png")
 
+MAX_WAIFU_FATNESS = 6.0
+MAX_POOP_PILE = 10.0
+FEED_FATNESS_GAIN = 0.65
+POOP_FATNESS_LOSS = 0.90
+POOP_PILE_GAIN = 1.0
+POOP_PILE_GAIN_EMPTY = 0.6
+PEE_PILE_CLEAR = 0.5
+
 _STATE_LOCK = threading.Lock()
+
+
+def clamp_fatness(value: float) -> float:
+    """Clamp waifu fatness to its valid persistent range."""
+    return round(max(0.0, min(MAX_WAIFU_FATNESS, float(value))), 3)
+
+
+def clamp_poop_pile(value: float) -> float:
+    """Clamp the left-corner poop pile to its valid persistent range."""
+    return round(max(0.0, min(MAX_POOP_PILE, float(value))), 3)
+
+
+def compute_waifu_action_outcome(
+    action: str | None,
+    *,
+    fatness: float,
+    poop_pile: float,
+) -> tuple[float, float]:
+    """Compute ``(next_fatness, next_poop_pile)`` for a waifu care action."""
+    cur_fat = clamp_fatness(fatness)
+    cur_pile = clamp_poop_pile(poop_pile)
+    if action == "feed":
+        return clamp_fatness(cur_fat + FEED_FATNESS_GAIN), cur_pile
+    if action == "poop":
+        pile_delta = POOP_PILE_GAIN if cur_fat > 0.05 else POOP_PILE_GAIN_EMPTY
+        return clamp_fatness(cur_fat - POOP_FATNESS_LOSS), clamp_poop_pile(cur_pile + pile_delta)
+    if action == "pee":
+        return cur_fat, clamp_poop_pile(cur_pile - PEE_PILE_CLEAR)
+    return cur_fat, cur_pile
 
 
 def resolve_app_id(icon_kind: str | None) -> str:
@@ -153,6 +190,8 @@ class DesktopState:
     cursor_x: int | None = None
     cursor_y: int | None = None
     last_active: float = 0.0
+    waifu_fatness: float = 0.0
+    poop_pile: float = 0.0
 
     @property
     def cursor_pos(self) -> tuple[int, int] | None:
@@ -175,6 +214,8 @@ class DesktopState:
             "cursor_x": self.cursor_x,
             "cursor_y": self.cursor_y,
             "last_active": float(self.last_active),
+            "waifu_fatness": clamp_fatness(self.waifu_fatness),
+            "poop_pile": clamp_poop_pile(self.poop_pile),
         }
 
     @classmethod
@@ -195,6 +236,8 @@ class DesktopState:
             cursor_x=_as_optional_int(raw.get("cursor_x")),
             cursor_y=_as_optional_int(raw.get("cursor_y")),
             last_active=_as_float(raw.get("last_active")),
+            waifu_fatness=clamp_fatness(_as_float(raw.get("waifu_fatness"), 0.0)),
+            poop_pile=clamp_poop_pile(_as_float(raw.get("poop_pile"), 0.0)),
         )
 
 

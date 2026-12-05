@@ -67,6 +67,18 @@ POSES: dict[str, PoseTarget] = {
     "handwalk": PoseTarget(far=(172.0, 178.0, "open"), near=(-172.0, -178.0, "open"), expression="joy"),
     "headstand": PoseTarget(far=(66.0, 148.0, "open"), near=(-66.0, -148.0, "open"), expression="joy"),
     "twirl": PoseTarget(far=(24.0, 158.0, "open"), near=(-28.0, -148.0, "open"), expression="joy", tilt=-2.0),
+    "eat": PoseTarget(
+        far=(34.0, 128.0, "open"), near=(-16.0, -28.0, "open"), expression="joy", lean=4.0, tilt=-3.0, eyes=0.0,
+        follow_cursor=False,
+    ),
+    "poop": PoseTarget(
+        far=(44.0, 64.0, "open"), near=(26.0, 48.0, "open"), expression="focus", lean=17.0, tilt=10.0,
+        head_drop=4.0, eyes=0.25, follow_cursor=False,
+    ),
+    "pee": PoseTarget(
+        far=(34.0, 52.0, "open"), near=(20.0, 40.0, "open"), expression="calm", lean=12.0, tilt=8.0,
+        head_drop=2.5, eyes=0.35, follow_cursor=False,
+    ),
 }
 
 _HOP_POSES = {"happy": 17.0, "startled": 9.0}
@@ -97,18 +109,21 @@ def pose_target(name: str) -> PoseTarget:
     return POSES.get(name, POSES["idle"])
 
 
-def static_rig_pose(pose: str, *, facing: str = "left") -> RigPose:
+def static_rig_pose(pose: str, *, facing: str = "left", fatness: float = 0.0) -> RigPose:
     """A settled, non-animated version of a named pose (static PNG cards)."""
     t = pose_target(pose)
+    squat_drop = 38.0 if pose == "poop" else (24.0 if pose == "pee" else 0.0)
     return RigPose(
         far_arm=ArmPose(*t.far),
         near_arm=ArmPose(*t.near),
+        body_drop=squat_drop,
         lean=t.lean,
         head_tilt=t.tilt,
         head_drop=t.head_drop,
         eyes=t.eyes,
         expression=t.expression,
         turn=-1.0 if facing == "right" else 1.0,
+        fatness=max(0.0, min(6.0, float(fatness))),
     )
 
 
@@ -156,6 +171,7 @@ class WaifuActor:
         facing: str = "left",
         pose: str = "idle",
         seed: int = 0,
+        fatness: float = 0.0,
     ) -> None:
         self.unit = height / BODY_HEIGHT  # screen px per rig unit
         self.bottom_y = float(bottom_y)
@@ -185,6 +201,8 @@ class WaifuActor:
         self._bust_y_r = _Spring(0.0, 11.6, 0.14)
         self._bust_x = _Spring(0.0, 10.6, 0.15)
         self._thigh_jiggle = _Spring(0.0, 13.5, 0.16)
+        self._squat = _Spring(38.0 if pose == "poop" else (24.0 if pose == "pee" else 0.0), 11.0, 0.72)
+        self._fatness = _Spring(max(0.0, min(6.0, float(fatness))), 8.0, 0.72)
         self._drop = 0.6
         self._effort = 0.0
         self._eyes = t.eyes
@@ -208,7 +226,7 @@ class WaifuActor:
         self._step_side = 1.0
         direction = self._direction()
         self.feet = [_Foot(self.x + off * self.unit * direction) for off in (-10.5, 10.5)]
-        self.rig = static_rig_pose(pose, facing=facing)
+        self.rig = static_rig_pose(pose, facing=facing, fatness=fatness)
 
     # -- public -------------------------------------------------------------------------
     @property
@@ -225,7 +243,9 @@ class WaifuActor:
             or self._acro_kind is not None
             or self._blink_t is not None
             or self._talk_left > 0.0
-            or self.pose_name == "wave"
+            or self.pose_name in ("wave", "eat", "poop", "pee")
+            or abs(self._squat.velocity) > 1.5
+            or abs(self._fatness.velocity) > 0.08
             or abs(self._bust_y.velocity) > 1.8
             or abs(self._bust_y.value) > 0.22
             or abs(self._bust_y_r.velocity) > 1.8
@@ -249,6 +269,7 @@ class WaifuActor:
         speech: str | None = None,
         look_at: tuple[int, int] | None = None,
         dt: float = STEP_DT,
+        fatness: float | None = None,
     ) -> RigPose:
         """Advance one frame and return the pose to draw."""
         self.time += dt
@@ -314,14 +335,26 @@ class WaifuActor:
         sway = math.sin(self.time * 1.1 + 0.7)
 
         walk_lean = _clamp(forward * 0.014, -5.0, 7.0)
-        lean = self._lean.step(target.lean + walk_lean + 0.7 * sway, dt)
+        strain = 1.4 * math.sin(self.time * 28.0) if pose == "poop" else 0.0
+        lean = self._lean.step(target.lean + walk_lean + 0.7 * sway + strain, dt)
         tilt_target = target.tilt + 1.2 * math.sin(self.time * 0.83) - walk_lean * 0.4
         nod_target = target.head_drop + (acro.head_drop if acro is not None else 0.0)
         if pose == "sleep":
             nod_target += 1.5 + 1.5 * math.sin(self.time * 1.7)
             tilt_target += 2.0 * math.sin(self.time * 1.7)
+        elif pose == "eat":
+            nod_target += 2.2 * math.sin(self.time * 16.0)
+        elif pose == "poop":
+            nod_target += 1.2 * math.sin(self.time * 28.0)
         tilt = self._tilt.step(tilt_target, dt)
         nod = self._nod.step(nod_target, dt)
+
+        squat_target = 38.0 if pose == "poop" else (24.0 if pose == "pee" else 0.0)
+        squat = self._squat.step(squat_target, dt)
+        if fatness is not None:
+            fat_val = self._fatness.step(max(0.0, min(6.0, float(fatness))), dt)
+        else:
+            fat_val = self._fatness.step(self._fatness.value, dt)
 
         # Cloth, hair, and jiggle springs driven by horizontal/vertical acceleration, rotation & gravity
         accel = (self.speed - previous_speed) / dt / self.unit * -self._direction()
@@ -337,7 +370,7 @@ class WaifuActor:
         local_gy = math.cos(rot_rad)
         inversion = 0.5 * (1.0 - local_gy)  # 0 upright .. 0.5 sideways .. 1 fully upside down
 
-        pelvis_y = drop - lift
+        pelvis_y = drop + squat - lift
         pelvis_vel = (pelvis_y - self._last_pelvis_y) / dt
         pelvis_acc = (pelvis_vel - self._last_pelvis_vel) / dt
         self._last_pelvis_y = pelvis_y
@@ -430,7 +463,11 @@ class WaifuActor:
             hair=_clamp(hair, -13.0, 13.0),
             skirt=_clamp(skirt, -14.0, 14.0),
             eyes=self._step_eyes(target, dt),
-            mouth=self._step_mouth(dt),
+            mouth=(
+                0.18 + 0.68 * (0.5 - 0.5 * math.cos(self.time * 16.0))
+                if pose == "eat"
+                else self._step_mouth(dt)
+            ),
             expression=target.expression,
             turn=effective_turn,
             stretch=stretch,
@@ -445,6 +482,7 @@ class WaifuActor:
             palm_support=0.0 if self._acro_kind == "headstand" else floor_support,
             head_support=floor_support if self._acro_kind == "headstand" else 0.0,
             palm_targets=acro.palm_targets if acro is not None else None,
+            fatness=max(0.0, min(6.0, fat_val)),
         )
         return self.rig
 
@@ -822,6 +860,8 @@ class WaifuActor:
             if acro_arms is None:
                 if idx == 0 and self.pose_name == "wave":
                     fore += 17.0 * math.sin(self.time * 13.0)
+                elif idx == 0 and self.pose_name == "eat":
+                    fore += 14.0 * math.sin(self.time * 14.0)
                 elif idx == 0 and self.pose_name == "work":
                     fore += 2.5 * math.sin(self.time * 9.0)
                 if self.pose_name == "sleep":

@@ -741,6 +741,63 @@ def _synth_sleep_breath(duration_s: float = 0.85, sr: int = SAMPLE_RATE) -> np.n
     return sigh / peak if peak > 1e-9 else sigh
 
 
+def _synth_eat_chomp(pitch: float = 1.0, sr: int = SAMPLE_RATE) -> np.ndarray:
+    """Crisp cartoon munch/chomp sound for !syötä."""
+    dur = 0.14
+    n = int(dur * sr)
+    t = np.arange(n, dtype=np.float64) / sr
+    rng = np.random.default_rng(int(round(4100 + pitch * 100)))
+    crunch = _fft_bandpass(rng.standard_normal(n), sr, 650.0 * pitch, 2800.0 * pitch, order=2.0)
+    crunch *= _env_ad(n, attack_s=0.006, decay_tau_s=0.036, sr=sr)
+    bite_f = (220.0 * pitch) * np.exp(-t / 0.045) + 95.0
+    bite = np.sin(2.0 * math.pi * np.cumsum(bite_f) / sr) * _env_ad(n, attack_s=0.005, decay_tau_s=0.032, sr=sr)
+    sig = 0.65 * crunch + 0.55 * bite
+    peak = float(np.max(np.abs(sig)))
+    return sig / peak if peak > 1e-9 else sig
+
+
+def _synth_poop_plop(pitch: float = 1.0, sr: int = SAMPLE_RATE) -> np.ndarray:
+    """Comical cartoon toot + wet plop for !pasko."""
+    dur = 0.34
+    n = int(dur * sr)
+    t = np.arange(n, dtype=np.float64) / sr
+    rng = np.random.default_rng(int(round(5200 + pitch * 100)))
+    # Soft comical bass buzz followed by a bubbly drop plop
+    f_buzz = (112.0 * pitch) * (1.0 - 0.36 * (t / dur)) + 16.0 * np.sin(2.0 * math.pi * 24.0 * t)
+    ph_b = 2.0 * math.pi * np.cumsum(np.maximum(45.0, f_buzz)) / sr
+    buzz = (0.62 * np.sin(ph_b) + 0.28 * np.sin(2.0 * ph_b) + 0.12 * np.sin(3.0 * ph_b))
+    buzz *= _env_ad(n, attack_s=0.014, decay_tau_s=0.095, sr=sr)
+
+    plop_start = int(0.16 * sr)
+    plop_n = max(64, n - plop_start)
+    tp = np.arange(plop_n, dtype=np.float64) / sr
+    f_plop = (180.0 + 340.0 * (1.0 - np.exp(-tp / 0.035))) * pitch
+    plop = np.sin(2.0 * math.pi * np.cumsum(f_plop) / sr) * _env_ad(plop_n, attack_s=0.004, decay_tau_s=0.042, sr=sr)
+    splash = _fft_bandpass(rng.standard_normal(plop_n), sr, 420.0, 1800.0) * _env_ad(plop_n, attack_s=0.005, decay_tau_s=0.028, sr=sr)
+
+    sig = buzz * 0.72
+    sig[plop_start:] += (plop * 0.78 + splash * 0.25)
+    sig = _fft_lowpass(sig, sr, 2400.0, order=1.6)
+    peak = float(np.max(np.abs(sig)))
+    return sig / peak if peak > 1e-9 else sig
+
+
+def _synth_pee_stream(duration_s: float = 1.2, seed: int = 700, sr: int = SAMPLE_RATE) -> np.ndarray:
+    """Gentle trickling/splashing liquid stream for !kuse."""
+    dur = max(0.25, min(2.4, float(duration_s)))
+    n = int(dur * sr)
+    t = np.arange(n, dtype=np.float64) / sr
+    rng = np.random.default_rng(seed)
+    noise = _pink_noise(n, rng, sr)
+    stream = _fft_bandpass(noise, sr, 950.0, 4600.0, order=1.8)
+    # Gentle bubbling modulation so it sounds like water splashing on a surface
+    mod = 0.72 + 0.28 * np.sin(2.0 * math.pi * 6.5 * t + 0.4 * np.sin(2.0 * math.pi * 1.9 * t))
+    env = np.minimum(1.0, t / 0.08) * np.minimum(1.0, (dur - t) / 0.10)
+    sig = stream * mod * env
+    peak = float(np.max(np.abs(sig)))
+    return sig / peak if peak > 1e-9 else sig
+
+
 # ---------------------------------------------------------------------------
 # Storyboard -> SoundEvent Timeline Extraction
 # ---------------------------------------------------------------------------
@@ -1184,6 +1241,25 @@ def extract_sound_events(
             if _emit_waifu(t + 0.05, "waifu_wave", pan=w_pan, gain=0.96, min_gap=0.35):
                 emitted_waifu = True
 
+        # --- Waifu care actions: !syötä (eat), !pasko (poop), !kuse (pee) ---
+        elif kf.waifu_pose == "eat":
+            chomp_pitch = 0.94 + (i % 3) * 0.08
+            events.append(SoundEvent(time_s=t + 0.04, kind="eat_chomp", pan=w_pan, gain=0.22, pitch=chomp_pitch))
+            if prev is None or prev.waifu_pose != "eat":
+                if _emit_waifu(t + 0.14, "waifu_mmm", pan=w_pan, gain=0.95, min_gap=0.45):
+                    emitted_waifu = True
+
+        elif kf.waifu_pose == "poop":
+            if prev is None or prev.waifu_pose != "poop" or getattr(kf, "prop_kind", None) == "poop_drop":
+                plop_pitch = 0.92 if (i % 2 == 0) else 1.06
+                events.append(SoundEvent(time_s=t + 0.08, kind="poop_plop", pan=w_pan, gain=0.26, pitch=plop_pitch))
+
+        elif kf.waifu_pose == "pee" and (prev is None or prev.waifu_pose != "pee"):
+            pee_dur = max(0.4, min(1.8, (next_t - t) * 3.6))
+            events.append(SoundEvent(time_s=t + 0.03, kind="pee_stream", pan=w_pan, gain=0.20, duration_s=pee_dur))
+            if _emit_waifu(t + 0.18, "waifu_ehehe", pan=w_pan, gain=0.90, min_gap=0.45):
+                emitted_waifu = True
+
         # --- Waifu finale celebration (hop takeoff + tada + celebratory voice + landing bounce!) ---
         elif prev is not None and kf.waifu_pose == "happy" and prev.waifu_pose != "happy":
             events.append(SoundEvent(time_s=t, kind="xp_tada", pan=0.0, gain=0.25))
@@ -1374,6 +1450,15 @@ def synthesize_xp_soundtrack(
             _mix_into(hw_bus, ev.time_s, sig, gain=ev.gain, pan=ev.pan, sr=sr)
         elif ev.kind == "sleep_breath":
             sig = _synth_sleep_breath(ev.duration_s or 0.85, sr=sr)
+            _mix_into(hw_bus, ev.time_s, sig, gain=ev.gain, pan=ev.pan, sr=sr)
+        elif ev.kind == "eat_chomp":
+            sig = _synth_eat_chomp(pitch=ev.pitch, sr=sr)
+            _mix_into(hw_bus, ev.time_s, sig, gain=ev.gain, pan=ev.pan, sr=sr)
+        elif ev.kind == "poop_plop":
+            sig = _synth_poop_plop(pitch=ev.pitch, sr=sr)
+            _mix_into(hw_bus, ev.time_s, sig, gain=ev.gain, pan=ev.pan, sr=sr)
+        elif ev.kind == "pee_stream":
+            sig = _synth_pee_stream(ev.duration_s or 1.2, seed=700 + idx, sr=sr)
             _mix_into(hw_bus, ev.time_s, sig, gain=ev.gain, pan=ev.pan, sr=sr)
         elif ev.kind == "hdd_seek":
             sig = _synth_hdd_seek_burst(ev.duration_s or 0.20, seed=500 + idx, sr=sr)

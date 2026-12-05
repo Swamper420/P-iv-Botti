@@ -298,6 +298,8 @@ class Card:
     footer: str | None = None
     elements: list[CardElement] = field(default_factory=list)
     max_height: int | None = None
+    waifu_action: str | None = None
+    waifu_action_arg: str | None = None
 
     def set_badge(
         self,

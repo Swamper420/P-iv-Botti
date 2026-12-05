@@ -149,7 +149,8 @@ def _draw_contact_shadow(img: Image.Image, x: float, bottom_y: float, height: in
     lift = max(0.0, min(rig.far_foot.lift, rig.near_foot.lift)) * (1.0 - floor_support)
     fade = 1.0 / (1.0 + lift * 0.09)
     spread = abs(rig.far_foot.x - rig.near_foot.x) * height / 318.0
-    half_w = max(8, int((height * 0.10 + spread * 0.45) * (0.65 + 0.35 * fade)))
+    fat_w = 1.0 + min(6.0, max(0.0, rig.fatness)) * 0.14
+    half_w = max(8, int((height * 0.10 + spread * 0.45) * fat_w * (0.65 + 0.35 * fade)))
     half_h = max(3, int(height * 0.017))
     u = np.linspace(-1.0, 1.0, half_w * 2, dtype=np.float32)[None, :]
     v = np.linspace(-1.0, 1.0, half_h * 2, dtype=np.float32)[:, None]
@@ -209,12 +210,13 @@ def draw_desktop_waifu(
     tilt_deg: float = 0.0,
     speech: str | None = None,
     font_speech: ImageFont.FreeTypeFont | ImageFont.ImageFont | None = None,
+    fatness: float = 0.0,
 ) -> bool:
     """Composite a settled (non-animated) pose, e.g. for static PNG cards.
 
     Returns True if she was rendered, False if the art is missing.
     """
-    rig = static_rig_pose(pose, facing=facing)
+    rig = static_rig_pose(pose, facing=facing, fatness=fatness)
     rig = replace(rig, lean=rig.lean + max(-8.0, min(8.0, float(tilt_deg))))
     box = draw_waifu_frame(
         img,
