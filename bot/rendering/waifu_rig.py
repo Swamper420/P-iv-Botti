@@ -56,6 +56,8 @@ _BLOUSE_SHADE_DEEP = (146, 174, 222, 235)
 _BLOUSE_CAST = (164, 190, 232, 190)
 _LEGGING = ((38, 43, 66, 255), (54, 60, 90, 255))  # far, near (knee-high socks)
 _LEGGING_LIGHT = ((47, 53, 79, 255), (72, 80, 116, 255))
+_SKIRT_INNER = (18, 25, 54, 255)  # deep navy skirt underside & modest athletic undershorts
+_SKIRT_INNER_SHADE = (11, 16, 38, 255)
 _SHOE = ((45, 140, 52, 255), (66, 186, 72, 255))
 _SOLE = (240, 243, 250, 255)
 
@@ -108,7 +110,9 @@ class RigPose:
     bust_y: float = 0.0  # far breast vertical jiggle offset in rig px (+ = down)
     bust_y_r: float | None = None  # near breast vertical jiggle offset (defaults to bust_y)
     thigh_jiggle: float = 0.0  # soft thigh fullness/sway oscillation on impact
-    skirt_flare: float = 0.0  # skirt hem flare/lift (-0.12 .. 0.30) during jumps & flips
+    skirt_flare: float = 0.0  # skirt hem flare/lift (-0.12 .. 0.42) during jumps & flips
+    skirt_gravity: float = 0.0  # 0 upright .. 1 inverted gravity drape on the pleated skirt
+    skirt_wave: float = 0.0  # subtle hem pleat ripple in rig px during flips & sway
 
 
 def _smooth(edge0: float, edge1: float, value: np.ndarray) -> np.ndarray:
@@ -439,15 +443,25 @@ def _source_grid(pose: RigPose, gx: np.ndarray, gy: np.ndarray) -> tuple[np.ndar
     y = y - by_avg * 0.22 * chest_follow
     waist_band = _smooth(135.0, 143.0, y) * _smooth(153.0, 146.0, y) * _smooth(42.0, 50.0, x) * _smooth(102.0, 92.0, x)
     x = x + (x - 73.0) * 0.08 * waist_band
-    # Skirt: natural mini-skirt length, with hem trail & dynamic jump/flip flare
+    # Skirt: natural mini-skirt length, with gravity-reactive hem drape, flare & pleat flutter
     below = np.maximum(0.0, y - WAIST_Y)
+    u_below = np.clip(below / 56.0, 0.0, 1.35)
     flare = pose.skirt_flare
-    if abs(flare) > 1e-3:
-        u_below = np.clip(below / 58.0, 0.0, 1.4)
-        x = CENTER_X + (x - CENTER_X) / (1.0 + flare * 0.55 * u_below)
-    x = x - pose.skirt * (below / 72.0) ** 1.4 * (below > 0)
-    eff_stretch = max(0.72, SKIRT_STRETCH * (1.0 - flare * 0.25))
+    grav = max(0.0, min(1.0, pose.skirt_gravity))
+    if abs(flare) > 1e-3 or grav > 1e-3:
+        bell = (flare * 0.52 + grav * 0.16) * (u_below**1.12)
+        x = CENTER_X + (x - CENTER_X) / (1.0 + bell)
+    sway_curve = (below / 64.0) ** 1.35 * (below > 0)
+    x = x - pose.skirt * sway_curve
+    eff_stretch = max(0.78, SKIRT_STRETCH * (1.0 - flare * 0.20 - grav * 0.09))
     y = np.where(below > 0, WAIST_Y + below / eff_stretch, y)
+    if (grav > 1e-3 or abs(pose.skirt_wave) > 1e-3) and np.any(below > 0):
+        # Gravity gently arches the outer pleated hem toward the waist when inverted,
+        # and pleat flutter ripples organically across the hem during spins and flips.
+        edge = np.clip(((x - CENTER_X) / 42.0) ** 2, 0.0, 1.4)
+        arch = grav * 4.2 * (u_below**1.45) * (0.35 + 0.65 * edge)
+        ripple = pose.skirt_wave * (u_below**1.55) * np.sin((x - CENTER_X) * 0.15)
+        y = np.where(below > 0, y + arch + ripple, y)
     return x, y
 
 
@@ -628,6 +642,55 @@ def _thick_leg_chains(
         (cuff_center[0] + s_nx * cuff_half, cuff_center[1] + s_ny * cuff_half),
     )
     return full, sock, cuff_line
+
+
+def _draw_skirt_underside(pen: _Pen, pose: RigPose) -> None:
+    """Draw the dark-navy inside shadow of the pleated skirt bell behind the legs during flare/inversion."""
+    flare = max(0.0, pose.skirt_flare)
+    grav = max(0.0, min(1.0, pose.skirt_gravity))
+    if flare <= 0.14 and grav <= 0.10:
+        return
+    bell = 1.0 + (flare * 0.52 + grav * 0.16) * 0.88
+    eff_stretch = max(0.78, SKIRT_STRETCH * (1.0 - flare * 0.20 - grav * 0.09))
+    waist_y = WAIST_Y + pose.body_drop + 16.0
+    hem_y = WAIST_Y + 41.0 * eff_stretch - grav * 2.5 + pose.body_drop
+    sway = pose.skirt * 0.82
+    left_x = CENTER_X - 36.0 * bell + sway
+    right_x = CENTER_X + 39.0 * bell + sway
+    pts: list[Point] = [
+        (CENTER_X - 24.0, waist_y),
+        (left_x, hem_y - 2.0),
+    ]
+    for i in range(1, 8):
+        u = i / 8.0
+        px = left_x + (right_x - left_x) * u
+        arch = math.sin(u * math.pi) * (4.0 + grav * 3.0)
+        pts.append((px, hem_y + arch))
+    pts.extend([
+        (right_x, hem_y - 3.0),
+        (CENTER_X + 25.0, waist_y),
+    ])
+    pen.polygon(pts, _SKIRT_INNER_SHADE, outline=1.0)
+
+
+def _draw_safety_shorts(pen: _Pen, pose: RigPose) -> None:
+    """Draw modest dark-navy athletic undershorts over the hip roots when the skirt flares/inverts."""
+    if pose.skirt_gravity <= 0.12 and pose.skirt_flare <= 0.26:
+        return
+    hip_l = (HIPS[0][0], HIPS[0][1] + pose.body_drop)
+    hip_r = (HIPS[1][0], HIPS[1][1] + pose.body_drop)
+    # Pelvis bridge in matching deep navy
+    pen.tapered([(hip_l, 31.0), (hip_r, 31.0)], _SKIRT_INNER)
+    for idx, foot in enumerate((pose.far_foot, pose.near_foot)):
+        hip = (HIPS[idx][0], HIPS[idx][1] + pose.body_drop)
+        knee, _ankle = solve_leg(hip, (CENTER_X + foot.x, GROUND_Y - ANKLE_H - foot.lift))
+        t_nx, t_ny = _segment_back_normal(hip, knee)
+        samples: list[tuple[Point, float]] = []
+        for t, bulge, w in ((0.0, 0.2, 31.0), (0.08, 0.9, 34.5), (0.14, 1.4, 36.5)):
+            p = _lerp_pt(hip, knee, t)
+            samples.append(((p[0] + t_nx * bulge, p[1] + t_ny * bulge), w))
+        pen.tapered(samples, _INK, grow=1.0, cap_start=False)
+        pen.tapered(samples, _SKIRT_INNER, cap_start=False)
 
 
 def _draw_leg(pen: _Pen, pose: RigPose, idx: int) -> None:
@@ -861,8 +924,10 @@ def draw_rig(pose: RigPose, height: int) -> tuple[Image.Image, Point]:
     body_mesh, sleeve_mesh = _build_mesh(local_pose, scale)
 
     _draw_arm(canvas, pen, local_pose, 0)
+    _draw_skirt_underside(pen, local_pose)
     _draw_leg(pen, local_pose, 0)
     _draw_leg(pen, local_pose, 1)
+    _draw_safety_shorts(pen, local_pose)
     canvas.alpha_composite(_warp(_body_texture(*key), body_mesh, size))
     pen.draw = ImageDraw.Draw(canvas)
     _draw_bust(canvas, pen, local_pose)

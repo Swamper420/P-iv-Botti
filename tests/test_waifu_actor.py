@@ -159,6 +159,38 @@ class WaifuActorTests(unittest.TestCase):
         self.assertGreater(max(abs(r.bust_y) for r in walk_rigs), 2.5)
         self.assertGreater(max(abs(r.thigh_jiggle) for r in walk_rigs), 1.2)
 
+    def test_gravity_reactive_skirt_physics_and_handstand_polish(self) -> None:
+        # Stationary backflip drives gravity sway, inversion droop, and pleat ripple
+        actor = _actor()
+        actor.step(x=700, facing="left", pose="idle")
+        bf_rigs = [actor.step(x=700, facing="left", pose="backflip") for _ in range(32)]
+        self.assertGreater(max(abs(r.skirt) for r in bf_rigs), 6.0)
+        self.assertGreater(max(r.skirt_gravity for r in bf_rigs), 0.7)
+        self.assertGreater(max(abs(r.skirt_wave) for r in bf_rigs), 0.5)
+
+        # Handstand reaches full inversion with head tuck, alternating kicks, and clean dismount
+        actor = _actor()
+        actor.step(x=700, facing="left", pose="idle")
+        hs_rigs = [actor.step(x=700, facing="left", pose="handstand") for _ in range(44)]
+        self.assertGreater(max(r.skirt_gravity for r in hs_rigs), 0.9)
+        self.assertGreater(max(abs(r.skirt) for r in hs_rigs), 6.0)
+        self.assertGreater(max(r.head_drop for r in hs_rigs), 3.5)
+        # Legs alternate during handstand hold and settle cleanly after dismount
+        hold_deltas = [r.far_foot.x - r.near_foot.x for r in hs_rigs[7:21]]
+        self.assertGreater(max(hold_deltas), 10.0)
+        self.assertLess(min(hold_deltas), -25.0)
+        self.assertEqual(hs_rigs[-1].body_rot, 0.0)
+        self.assertLess(hs_rigs[-1].skirt_gravity, 0.05)
+
+        # Gravity droop and hem ripple visibly affect rendered pixels in both facings
+        for turn in (1.0, -1.0):
+            base = draw_rig(RigPose(turn=turn), 160)[0].tobytes()
+            draped = draw_rig(
+                RigPose(turn=turn, skirt=9.0, skirt_flare=0.35, skirt_gravity=0.95, skirt_wave=2.0),
+                160,
+            )[0].tobytes()
+            self.assertNotEqual(base, draped)
+
 
 if __name__ == "__main__":
     unittest.main()
