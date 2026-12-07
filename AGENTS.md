@@ -35,6 +35,7 @@ When extending this project:
   - `mine.py` + `mine_logic.py`
   - `meme.py` + `meme_logic.py`
   - `mumble.py` + `mumble_logic.py`
+  - `mumina.py` + `mumina_logic.py` (`!mumina [käyttäjä]`: Mumina server roster via a short-lived `mumina-bot-bridge` child process (`--deaf`, reads the JSON-lines `ready` event, then `quit`); `MuminaClient` serializes fetches and caches successful snapshots for `MUMINA_CACHE_SECONDS`; identity + pinned certs in `storage/mumina/`)
   - `stt.py` + `stt_logic.py`
   - `syota.py` + `syota_logic.py` (`!syötä [ruoka]`: feeds the waifu so she gets progressively fatter)
   - `telkkari.py` + `telkkari_logic.py`
@@ -74,7 +75,7 @@ When extending this project:
 - Type protocols live in `bot/protocols.py` (`CommandModule`, `TaskModule`).
 - JSON storage abstraction lives in `bot/storage.py` (`load_json_data`, `save_json_data`).
 - Message handlers use `filters.Regex` (avoid broad text filters that can block later handlers).
-- Runtime configuration is provided by `BotConfig` in `bot/config.py` with domain sub-configs (`WeatherConfig`, `Cs2RssConfig`, `NaamaConfig` with `face_*` landmark settings (empty `face_model_name` disables them), `OllamaConfig`, `EyesConfig`, `TwitchConfig`, `ParannaConfig`, `TtsConfig`, `TelkkariConfig`, `SttConfig`, `ReminderConfig`, `TiivistaConfig` with `vision_*`/`direct_prompt`, `MemeConfig` with `vision_*`, `direct_prompt`, caption word/char caps (`max_top_words`/`max_bottom_words`, `max_top_chars`/`max_bottom_chars`) and render fit tuning (`min_font_size`, `max_caption_fraction`), `CraftyConfig`, `MumbleConfig`, `RenderingConfig`, `MaratonConfig`, `NiiloConfig`, `PuhekuvaConfig` with face model, pose model (`pose_model_name`, empty estimates the body from the face; `pose_confidence_threshold`), fps, output size, max duration, `mouth_scale`, `body_scale`, `limb_scale` and ffmpeg encode settings).
+- Runtime configuration is provided by `BotConfig` in `bot/config.py` with domain sub-configs (`WeatherConfig`, `Cs2RssConfig`, `NaamaConfig` with `face_*` landmark settings (empty `face_model_name` disables them), `OllamaConfig`, `EyesConfig`, `TwitchConfig`, `ParannaConfig`, `TtsConfig`, `TelkkariConfig`, `SttConfig`, `ReminderConfig`, `TiivistaConfig` with `vision_*`/`direct_prompt`, `MemeConfig` with `vision_*`, `direct_prompt`, caption word/char caps (`max_top_words`/`max_bottom_words`, `max_top_chars`/`max_bottom_chars`) and render fit tuning (`min_font_size`, `max_caption_fraction`), `CraftyConfig`, `MumbleConfig`, `MuminaConfig` (server/invite URI, password, fingerprint, TOFU, bridge path, data dir, timeout, cache seconds), `RenderingConfig`, `MaratonConfig`, `NiiloConfig`, `PuhekuvaConfig` with face model, pose model (`pose_model_name`, empty estimates the body from the face; `pose_confidence_threshold`), fps, output size, max duration, `mouth_scale`, `body_scale`, `limb_scale` and ffmpeg encode settings).
 
 - Active chat persistence is handled in `bot/active_chats.py` under `storage/active_chat_ids.json`.
 - Targeted tests: `python -m unittest tests.test_weather_logic` (replace module with the area you changed).

@@ -217,4 +217,6 @@ storage/niilo/*
 !storage/niilo/.gitkeep
 !storage/niilo/README.md
 storage/models/insightface/
+# Mumina bot identity (Ed25519 private key) and pinned server certificates
+storage/mumina/
 
