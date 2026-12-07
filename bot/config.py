@@ -261,6 +261,30 @@ class MumbleConfig:
 
 
 @dataclass(frozen=True)
+class MuminaConfig:
+    """Mumina server presence for `!mumina`, read through Mumina's `mumina-bot-bridge`."""
+
+    # host[:port] or invite URI mumina://host:port#sha256:... (also pins the certificate).
+    server: str = ""
+    password: str = ""
+    nickname: str = "P-iv-Botti"
+    # Expected server certificate fingerprint (sha256:...); not needed with an invite URI.
+    fingerprint: str = ""
+    # Pin an unknown server certificate on first connect instead of refusing.
+    trust_on_first_use: bool = False
+    bridge_path: str = "mumina-bot-bridge"
+    # Bot identity (identity.key) and pinned certificates (known_servers.txt).
+    data_dir: str = "storage/mumina"
+    timeout_seconds: float = 10.0
+    # Reuse a snapshot this long so repeated !mumina calls don't reconnect every time.
+    cache_seconds: float = 15.0
+
+    @property
+    def is_configured(self) -> bool:
+        return bool(self.server)
+
+
+@dataclass(frozen=True)
 class RenderingConfig:
     theme: str = "xp"
     card_width: int = 960
@@ -340,6 +364,7 @@ class BotConfig:
     meme: MemeConfig = MemeConfig()
     crafty: CraftyConfig = CraftyConfig()
     mumble: MumbleConfig = MumbleConfig()
+    mumina: MuminaConfig = MuminaConfig()
     rendering: RenderingConfig = RenderingConfig()
     maraton: MaratonConfig = MaratonConfig()
     niilo: NiiloConfig = NiiloConfig()
@@ -1057,6 +1082,33 @@ class BotConfig:
             stats_timeout_seconds=mumble_stats_timeout,
         )
 
+        mumina_timeout = float(os.getenv("MUMINA_TIMEOUT_SECONDS", "10.0"))
+        if mumina_timeout <= 0:
+            raise ValueError("MUMINA_TIMEOUT_SECONDS must be > 0")
+
+        mumina_cache_seconds = float(os.getenv("MUMINA_CACHE_SECONDS", "15.0"))
+        if mumina_cache_seconds < 0:
+            raise ValueError("MUMINA_CACHE_SECONDS must be >= 0")
+
+        mumina_config = MuminaConfig(
+            server=os.getenv("MUMINA_SERVER", "").strip(),
+            password=os.getenv("MUMINA_PASSWORD", "").strip(),
+            nickname=os.getenv("MUMINA_NICKNAME", "P-iv-Botti").strip() or "P-iv-Botti",
+            fingerprint=os.getenv("MUMINA_FINGERPRINT", "").strip(),
+            trust_on_first_use=(
+                os.getenv("MUMINA_TRUST_ON_FIRST_USE", "false").strip().lower() == "true"
+            ),
+            bridge_path=(
+                os.getenv("MUMINA_BRIDGE_PATH", "mumina-bot-bridge").strip()
+                or "mumina-bot-bridge"
+            ),
+            data_dir=(
+                os.getenv("MUMINA_DATA_DIR", "").strip() or str(storage_dir / "mumina")
+            ),
+            timeout_seconds=mumina_timeout,
+            cache_seconds=mumina_cache_seconds,
+        )
+
         render_width_raw = os.getenv("RENDER_CARD_WIDTH", "960").strip()
         try:
             render_card_width = int(render_width_raw)
@@ -1292,6 +1344,7 @@ class BotConfig:
             meme=meme_config,
             crafty=crafty_config,
             mumble=mumble_config,
+            mumina=mumina_config,
             rendering=rendering_config,
             maraton=maraton_config,
             niilo=niilo_config,
