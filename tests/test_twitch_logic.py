@@ -49,7 +49,7 @@ class TestTwitchLogic(unittest.IsolatedAsyncioTestCase):
             started_at="2026-07-27T17:00:00Z",
         )
         msg = notif.format_telegram_message()
-        self.assertIn("shroud is LIVE on Twitch!", msg)
+        self.assertIn("<b>shroud</b> <code>[LIVE]</code>", msg)
         self.assertIn("Valorant Ranked", msg)
         self.assertIn("Valorant", msg)
         self.assertIn("https://twitch.tv/shroud", msg)
@@ -67,7 +67,7 @@ class TestTwitchLogic(unittest.IsolatedAsyncioTestCase):
             vod_url="https://twitch.tv/videos/99999",
         )
         msg = summary.format_telegram_message()
-        self.assertIn("shroud stream ended!", msg)
+        self.assertIn("<b>shroud</b> <code>[ENDED]</code>", msg)
         self.assertIn("4h 32m", msg)
         self.assertIn("24,510", msg)
         self.assertIn("Valorant", msg)
@@ -185,7 +185,7 @@ class TestTwitchLogic(unittest.IsolatedAsyncioTestCase):
         self.assertIn("LIVE", reply)
         self.assertIn("CS2 Major", reply)
         self.assertIn("tarik", reply)
-        self.assertIn("Offline", reply)
+        self.assertIn("[OFFLINE]", reply)
 
     def test_normalize_twitch_channel(self) -> None:
         self.assertEqual(normalize_twitch_channel("Shroud"), "shroud")
@@ -224,7 +224,7 @@ class TestTwitchLogic(unittest.IsolatedAsyncioTestCase):
         reply = await fetch_twitch_status_reply(cfg, client=mock_client, channel_name="shroud")
 
         self.assertIn("shroud", reply)
-        self.assertIn("Offline", reply)
+        self.assertIn("[OFFLINE]", reply)
         self.assertIn("https://twitch.tv/shroud", reply)
 
     async def test_fetch_twitch_status_reply_single_channel_not_found(self) -> None:

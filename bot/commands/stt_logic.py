@@ -94,4 +94,4 @@ def format_stt_response(text: str) -> str:
     clean_text = text.strip() if text else ""
     if not clean_text:
         return ""
-    return f"💬 {clean_text}"
+    return clean_text

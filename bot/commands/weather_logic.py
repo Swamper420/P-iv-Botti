@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import gzip
+import html
 import json
 import logging
 from dataclasses import dataclass, field
@@ -10,8 +11,6 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from bot.config import BotConfig, WeatherConfig
-from bot.rendering import BadgeColor, Card, StatTile
-from bot.rendering.icons import weather_icon_name
 
 LOGGER = logging.getLogger(__name__)
 
@@ -278,7 +277,7 @@ def get_openweather_summary(
     if info is None:
         return None
     return (
-        f"🌡️ {info.location_name}: {info.description}, "
+        f"{info.location_name}: {info.description}, "
         f"{float(info.temp_c):.1f}°C (tuntuu kuin {float(info.feels_like_c):.1f}°C)"
     )
 
@@ -491,56 +490,6 @@ def get_weather_cam_data(
 # ---------------------------------------------------------------------------
 
 
-def weather_emoji(condition_id: int, icon: str = "") -> str:
-    if 200 <= condition_id <= 232:
-        return "⛈️"
-    if 300 <= condition_id <= 321:
-        return "🌦️"
-    if 500 <= condition_id <= 531:
-        return "🌧️"
-    if 600 <= condition_id <= 622:
-        return "❄️"
-    if 701 <= condition_id <= 781:
-        return "🌫️"
-    if condition_id == 800:
-        return "🌙" if icon.endswith("n") else "☀️"
-    if condition_id in (801, 802):
-        return "⛅"
-    if 803 <= condition_id <= 804:
-        return "☁️"
-    return "🌡️"
-
-
-def badge_color_for_condition(condition_id: int, icon: str = "") -> BadgeColor:
-    if 200 <= condition_id <= 232:
-        return BadgeColor.PURPLE
-    if 300 <= condition_id <= 622:
-        return BadgeColor.BLUE
-    if 701 <= condition_id <= 781:
-        return BadgeColor.GRAY
-    if condition_id == 800:
-        return BadgeColor.YELLOW
-    if 801 <= condition_id <= 804:
-        return BadgeColor.GRAY
-    return BadgeColor.BLUE
-
-
-def accent_color_for_condition(condition_id: int, icon: str = "") -> str:
-    if condition_id == 800:
-        return "#818cf8" if icon.endswith("n") else "#facc15"
-    if 200 <= condition_id <= 232:
-        return "#a855f7"
-    if 300 <= condition_id <= 531:
-        return "#38bdf8"
-    if 600 <= condition_id <= 622:
-        return "#7dd3fc"
-    if 701 <= condition_id <= 781:
-        return "#a1a1aa"
-    if 801 <= condition_id <= 804:
-        return "#94a3b8"
-    return "#38bdf8"
-
-
 def wind_direction_label(deg: int | None) -> str | None:
     """Map wind degrees to Finnish compass label with arrow, e.g. '↙ Lounas'."""
     if deg is None:
@@ -562,6 +511,28 @@ def wind_direction_label(deg: int | None) -> str | None:
     ]
     arrow, label = labels[idx]
     return f"{arrow} {label}"
+
+
+def wind_direction_name(deg: int | None) -> str | None:
+    """Map wind degrees to Finnish compass name without arrow symbols."""
+    if deg is None:
+        return None
+    try:
+        d = int(deg) % 360
+    except (TypeError, ValueError):
+        return None
+    idx = int((d + 22.5) // 45) % 8
+    names = [
+        "Pohjoinen",
+        "Koillinen",
+        "Itä",
+        "Kaakko",
+        "Etelä",
+        "Lounas",
+        "Länsi",
+        "Luode",
+    ]
+    return names[idx]
 
 
 def format_wind(speed_ms: float | None, deg: int | None) -> str | None:
@@ -615,7 +586,7 @@ def _capitalize_fi(text: str) -> str:
     return text[0].upper() + text[1:]
 
 
-def _cam_display_frames(cam: WeatherCamResult | None) -> list[CameraFrame]:
+def get_cam_display_frames(cam: WeatherCamResult | None) -> list[CameraFrame]:
     """Frames to display (max 4), with backward compat for legacy single-image results."""
     if cam is None:
         return []
@@ -633,373 +604,127 @@ def _cam_display_frames(cam: WeatherCamResult | None) -> list[CameraFrame]:
     return []
 
 
-def _format_cam_caption(
-    station_name: str | None,
-    frames: list[CameraFrame],
-    total_angles: int | None,
-    selected_angle: int | None,
-) -> str | None:
-    if not frames:
-        return None
-    station = (station_name or "").strip()
-    if selected_angle is not None or len(frames) == 1:
-        frame = frames[0]
-        base = f"{station} • {frame.camera_id}" if station else frame.camera_id
-        if total_angles and total_angles > 1:
-            shown_angle = frame.angle_number
-            return f"{base} (kulma {shown_angle}/{total_angles})"
-        return base
-    labels = ", ".join(str(f.angle_number) for f in frames)
-    count = f"{len(frames)}/{total_angles}" if total_angles and total_angles > len(frames) else str(len(frames))
-    if station:
-        return f"{station} • kulmat {labels} ({count} kuvaa)"
-    return f"Kulmat {labels} ({count} kuvaa)"
+def format_weather_error_html(message: str, location_query: str | None = None) -> str:
+    """Format a clean Telegram HTML error reply for `!sääkuva`."""
+    header = "<b>Säähaku epäonnistui</b>"
+    if location_query:
+        header += f" · <code>{html.escape(location_query)}</code>"
+    return (
+        f"{header}\n"
+        f"<blockquote>{html.escape(message)}</blockquote>\n"
+        "<i>Kokeile toista läheistä paikkaa, esim. <code>!sääkuva Helsinki</code>.</i>"
+    )
 
 
-def build_weather_fallback_text(
+def format_weather_html(
     location_query: str,
     cam: WeatherCamResult | None = None,
     weather: WeatherInfo | None = None,
 ) -> str:
-    """Plain-text fallback mirroring the picture card content."""
+    """Format a crisp Telegram HTML weather report (safe as photo caption or text)."""
     lines: list[str] = []
     if weather is not None:
-        emoji = weather_emoji(weather.condition_id, weather.icon)
         title = weather.location_name
         if weather.country:
             title = f"{title}, {weather.country}"
         desc = _capitalize_fi(weather.description)
-        lines.append(
-            f"{emoji} {title}: {desc}, "
-            f"{weather.temp_c:.1f}°C (tuntuu {weather.feels_like_c:.1f}°C)"
-        )
-        details: list[str] = []
+        lines.append(f"<b>{html.escape(title)}</b> — {html.escape(desc)}")
+
+        temp_line = f"<b>{weather.temp_c:.1f} °C</b> <i>(tuntuu {weather.feels_like_c:.1f} °C"
         if weather.temp_min_c is not None and weather.temp_max_c is not None:
-            details.append(f"Min {weather.temp_min_c:.1f} / Max {weather.temp_max_c:.1f}°C")
-        if weather.humidity_pct is not None:
-            details.append(f"Kosteus {weather.humidity_pct}%")
+            temp_line += f" · min {weather.temp_min_c:.1f} / max {weather.temp_max_c:.1f} °C"
+        temp_line += ")</i>"
+        lines.append(temp_line)
+
+        quote_rows: list[str] = []
         wind_str = format_wind(weather.wind_speed_ms, weather.wind_deg)
         if wind_str:
-            details.append(f"Tuuli {wind_str}")
-        if weather.wind_gust_ms is not None:
-            details.append(f"Puuskat {weather.wind_gust_ms:.1f} m/s")
+            wind_row = f"<b>Tuuli:</b> {html.escape(wind_str)}"
+            if weather.wind_gust_ms is not None:
+                wind_row += f" (puuskat {weather.wind_gust_ms:.1f} m/s)"
+            quote_rows.append(wind_row)
+
+        atmos: list[str] = []
+        if weather.humidity_pct is not None:
+            atmos.append(f"<b>Kosteus:</b> {weather.humidity_pct} %")
         if weather.pressure_hpa is not None:
-            details.append(f"Paine {weather.pressure_hpa} hPa")
+            atmos.append(f"<b>Paine:</b> {weather.pressure_hpa} hPa")
         if weather.clouds_pct is not None:
-            details.append(f"Pilvisyys {weather.clouds_pct}%")
+            atmos.append(f"<b>Pilvisyys:</b> {weather.clouds_pct} %")
+        if atmos:
+            quote_rows.append(" · ".join(atmos))
+
+        extra: list[str] = []
         vis = format_visibility(weather.visibility_m)
         if vis:
-            details.append(f"Näkyvyys {vis}")
-        if details:
-            lines.append(" • ".join(details))
-        sun_parts: list[str] = []
+            extra.append(f"<b>Näkyvyys:</b> {html.escape(vis)}")
         sunrise = format_sun_time(weather.sunrise_ts, weather.timezone_offset_s)
         sunset = format_sun_time(weather.sunset_ts, weather.timezone_offset_s)
-        if sunrise:
-            sun_parts.append(f"nousu {sunrise}")
-        if sunset:
-            sun_parts.append(f"lasku {sunset}")
-        obs = format_observation_time(weather)
-        if sun_parts:
-            lines.append(f"Aurinko: {', '.join(sun_parts)}" + (f" • Havainto {obs}" if obs else ""))
-        elif obs:
-            lines.append(f"Havainto {obs}")
-    else:
-        lines.append(f"🌡️ {location_query}: säätiedot eivät saatavilla")
+        if sunrise and sunset:
+            extra.append(f"<b>Aurinko:</b> {sunrise}–{sunset}")
+        elif sunrise:
+            extra.append(f"<b>Auringonnousu:</b> {sunrise}")
+        elif sunset:
+            extra.append(f"<b>Auringonlasku:</b> {sunset}")
+        if extra:
+            quote_rows.append(" · ".join(extra))
 
+        if quote_rows:
+            lines.append("<blockquote>" + "\n".join(quote_rows) + "</blockquote>")
+    else:
+        lines.append(f"<b>{html.escape(location_query)}</b> — <i>säätiedot eivät saatavilla</i>")
+
+    meta_parts: list[str] = []
     if cam is not None:
-        frames = _cam_display_frames(cam)
+        frames = get_cam_display_frames(cam)
         cam_label = (cam.station_name or location_query).strip() or location_query
-        if len(frames) == 1 and (cam.selected_angle is not None or len(frames) == 1):
+        if len(frames) == 1:
             frame = frames[0]
-            if cam.selected_angle is not None and cam.total_angles and cam.total_angles > 1:
-                lines.append(
-                    f"Kamera: {cam_label} ({frame.camera_id}, kulma {frame.angle_number}/{cam.total_angles})"
+            if cam.total_angles and cam.total_angles > 1:
+                meta_parts.append(
+                    f"Kamera: {html.escape(cam_label)} ({html.escape(frame.camera_id)}, "
+                    f"kulma {frame.angle_number}/{cam.total_angles})"
                 )
-            elif cam.total_angles and cam.total_angles > 1:
-                lines.append(
-                    f"Kamera: {cam_label} ({frame.camera_id}, kulma {frame.angle_number}/{cam.total_angles})"
-                )
-            elif cam.camera_id or cam_label:
-                if frame.camera_id:
-                    lines.append(f"Kamera: {cam_label} ({frame.camera_id})")
-                else:
-                    lines.append(f"Kamera: {cam_label}")
-        elif len(frames) > 1:
-            ids = ", ".join(f.camera_id for f in frames)
-            lines.append(f"Kamerat ({len(frames)}): {cam_label} ({ids})")
-            if cam.total_angles and cam.total_angles > len(frames):
-                lines.append(
-                    f"Näytetään {len(frames)}/{cam.total_angles} kulmaa. "
-                    f"Yksittäinen kulma: !sääkuva {location_query} <numero>"
+            elif frame.camera_id:
+                meta_parts.append(
+                    f"Kamera: {html.escape(cam_label)} ({html.escape(frame.camera_id)})"
                 )
             else:
-                lines.append(
-                    f"Yksittäinen kulma: !sääkuva {location_query} <numero> (1–{len(frames)})"
-                )
+                meta_parts.append(f"Kamera: {html.escape(cam_label)}")
+        elif len(frames) > 1:
+            ids = ", ".join(html.escape(f.camera_id) for f in frames)
+            count = (
+                f"{len(frames)}/{cam.total_angles}"
+                if cam.total_angles and cam.total_angles > len(frames)
+                else str(len(frames))
+            )
+            meta_parts.append(f"Kamerat ({count}): {html.escape(cam_label)} ({ids})")
         elif cam.station_name or cam.camera_id:
             if cam.camera_id:
-                lines.append(f"Kamera: {cam_label} ({cam.camera_id})")
+                meta_parts.append(
+                    f"Kamera: {html.escape(cam_label)} ({html.escape(cam.camera_id)})"
+                )
             else:
-                lines.append(f"Kamera: {cam_label}")
+                meta_parts.append(f"Kamera: {html.escape(cam_label)}")
+
+    if weather is not None:
+        obs = format_observation_time(weather)
+        if obs:
+            meta_parts.append(f"Havainto {html.escape(obs)}")
+
+    if meta_parts:
+        lines.append(f"<i>{' · '.join(meta_parts)}</i>")
+
+    if cam is not None:
+        frames = get_cam_display_frames(cam)
+        if len(frames) > 1:
+            total = cam.total_angles or len(frames)
+            lines.append(
+                f"<i>Yksittäinen kulma: <code>!sääkuva {html.escape(location_query)} &lt;1–{total}&gt;</code></i>"
+            )
+
     return "\n".join(lines)
 
 
-def build_weather_error_card(message: str, location_query: str | None = None) -> Card:
-    subtitle = f"Haku: {location_query}" if location_query else None
-    return (
-        Card(
-            title="Sääkuva",
-            subtitle=subtitle,
-            footer="Digitraffic / Fintraffic • P-iv-Botti",
-        )
-        .set_badge("VIRHE", BadgeColor.RED)
-        .add_callout(message, title="Säähaku epäonnistui", tone="error")
-        .add_text("Kokeile toista läheistä paikkaa (esim. !sääkuva Helsinki).", muted=True)
-    )
-
-
-def wind_direction_name(deg: int | None) -> str | None:
-    """Map wind degrees to Finnish compass name without arrow symbols."""
-    if deg is None:
-        return None
-    try:
-        d = int(deg) % 360
-    except (TypeError, ValueError):
-        return None
-    idx = int((d + 22.5) // 45) % 8
-    names = [
-        "Pohjoinen",
-        "Koillinen",
-        "Itä",
-        "Kaakko",
-        "Etelä",
-        "Lounas",
-        "Länsi",
-        "Luode",
-    ]
-    return names[idx]
-
-
-def _humidity_subtext(humidity_pct: int | None) -> str | None:
-    if humidity_pct is None:
-        return None
-    if humidity_pct >= 85:
-        return "Kostea"
-    if humidity_pct <= 35:
-        return "Kuiva"
-    return "Normaali"
-
-
-def build_weather_card(
-    location_query: str,
-    cam: WeatherCamResult | None = None,
-    weather: WeatherInfo | None = None,
-) -> Card:
-    """Build a high-signal HUD picture card combining cam photo(s) + weather."""
-    station_name = cam.station_name if cam and cam.station_name else None
-    frames = _cam_display_frames(cam)
-    total_angles = cam.total_angles if cam else None
-    selected_angle = cam.selected_angle if cam else None
-    is_single_angle = selected_angle is not None or len(frames) <= 1
-
-    if weather is not None:
-        badge_color = badge_color_for_condition(weather.condition_id, weather.icon)
-        accent = accent_color_for_condition(weather.condition_id, weather.icon)
-
-        title = weather.location_name
-        if weather.country:
-            title = f"{title}, {weather.country}"
-
-        subtitle_parts: list[str] = []
-        if station_name:
-            subtitle_parts.append(station_name)
-        if frames:
-            if is_single_angle:
-                frame = frames[0]
-                if total_angles and total_angles > 1:
-                    subtitle_parts.append(
-                        f"kamera {frame.camera_id} (kulma {frame.angle_number}/{total_angles})"
-                    )
-                else:
-                    subtitle_parts.append(f"kamera {frame.camera_id}")
-            else:
-                if total_angles and total_angles > len(frames):
-                    subtitle_parts.append(f"{len(frames)}/{total_angles} kulmaa")
-                else:
-                    subtitle_parts.append(f"{len(frames)} kuvaa")
-        obs = format_observation_time(weather)
-        if obs:
-            subtitle_parts.append(f"havainto {obs}")
-        if not subtitle_parts:
-            subtitle_parts.append(f"haku: {location_query}")
-        subtitle = " • ".join(subtitle_parts)
-
-        desc_cap = _capitalize_fi(weather.description)
-        badge_text = f"{weather.temp_c:.1f}°C"
-
-        card = Card(
-            title=title,
-            subtitle=subtitle,
-            footer="OpenWeather • Digitraffic / Fintraffic • P-iv-Botti",
-            accent_color=accent,
-        ).set_badge(badge_text, badge_color)
-
-        right_label: str | None = None
-        right_value: str | None = None
-        if weather.temp_min_c is not None and weather.temp_max_c is not None:
-            right_label = "Alin / Ylin"
-            right_value = f"{weather.temp_min_c:.1f}° / {weather.temp_max_c:.1f}°"
-
-        card.add_hero(
-            value=f"{weather.temp_c:.1f}°C",
-            label=desc_cap,
-            subtext=f"Tuntuu kuin {weather.feels_like_c:.1f}°C",
-            accent_color=accent,
-            icon=weather_icon_name(weather.condition_id, weather.icon),
-            right_label=right_label,
-            right_value=right_value,
-        )
-
-        if frames:
-            caption = _format_cam_caption(station_name, frames, total_angles, selected_angle)
-            if is_single_angle:
-                card.add_image(frames[0].image_bytes, caption=caption, max_height=420)
-            else:
-                card.add_image_grid(
-                    [f.image_bytes for f in frames],
-                    labels=[str(f.angle_number) for f in frames],
-                    caption=caption,
-                )
-                card.add_callout(
-                    f"Näytä yksittäinen kulma: !sääkuva {location_query} <numero>",
-                    tone="info",
-                )
-
-        # Compact KPI stat grid (no duplicate stats)
-        tiles: list[StatTile] = []
-        if weather.wind_speed_ms is not None:
-            wind_sub_parts: list[str] = []
-            w_dir = wind_direction_name(weather.wind_deg)
-            if w_dir:
-                wind_sub_parts.append(w_dir)
-            if weather.wind_gust_ms is not None:
-                wind_sub_parts.append(f"puuskat {weather.wind_gust_ms:.1f}")
-            tiles.append(
-                StatTile(
-                    label="Tuuli",
-                    value=f"{weather.wind_speed_ms:.1f} m/s",
-                    subtext=" • ".join(wind_sub_parts) if wind_sub_parts else None,
-                    accent_color="#38bdf8",
-                )
-            )
-        if weather.humidity_pct is not None:
-            tiles.append(
-                StatTile(
-                    label="Kosteus",
-                    value=f"{weather.humidity_pct}%",
-                    subtext=_humidity_subtext(weather.humidity_pct),
-                    accent_color="#06b6d4",
-                )
-            )
-        if weather.pressure_hpa is not None:
-            tiles.append(
-                StatTile(
-                    label="Ilmanpaine",
-                    value=f"{weather.pressure_hpa} hPa",
-                    subtext="Normaali" if 1005 <= weather.pressure_hpa <= 1025 else None,
-                    accent_color="#a855f7",
-                )
-            )
-        vis = format_visibility(weather.visibility_m)
-        if weather.clouds_pct is not None:
-            tiles.append(
-                StatTile(
-                    label="Pilvisyys",
-                    value=f"{weather.clouds_pct}%",
-                    subtext=f"Näkyvyys {vis}" if vis else None,
-                    accent_color="#94a3b8",
-                )
-            )
-        elif vis:
-            tiles.append(
-                StatTile(
-                    label="Näkyvyys",
-                    value=vis,
-                    accent_color="#94a3b8",
-                )
-            )
-
-        if tiles:
-            card.add_stat_grid(tiles, columns=min(4, max(2, len(tiles))))
-
-        # Daylight progress range bar
-        sunrise = format_sun_time(weather.sunrise_ts, weather.timezone_offset_s)
-        sunset = format_sun_time(weather.sunset_ts, weather.timezone_offset_s)
-        if (
-            sunrise
-            and sunset
-            and weather.sunrise_ts is not None
-            and weather.sunset_ts is not None
-            and weather.sunset_ts > weather.sunrise_ts
-        ):
-            ref_ts = (
-                weather.observation_ts
-                if weather.observation_ts is not None
-                else int(datetime.now(timezone.utc).timestamp())
-            )
-            span_s = weather.sunset_ts - weather.sunrise_ts
-            frac = max(0.0, min(1.0, (ref_ts - weather.sunrise_ts) / span_s))
-            day_mins = span_s // 60
-            day_len = f"Päivän pituus {day_mins // 60} h {day_mins % 60:02d} min"
-            card.add_range_bar(
-                label="Päivänvalo",
-                value_frac=frac,
-                start_label=f"Auringonnousu {sunrise}",
-                end_label=f"Auringonlasku {sunset}",
-                current_label=day_len,
-                color="#fbbf24",
-            )
-
-        return card
-
-    # No weather data: camera-focused card with helpful note
-    title = station_name or location_query
-    if frames:
-        if is_single_angle:
-            frame = frames[0]
-            if total_angles and total_angles > 1:
-                subtitle = f"kamera {frame.camera_id} (kulma {frame.angle_number}/{total_angles})"
-            else:
-                subtitle = f"kamera {frame.camera_id}"
-        else:
-            if total_angles and total_angles > len(frames):
-                subtitle = f"{len(frames)}/{total_angles} kulmaa"
-            else:
-                subtitle = f"{len(frames)} kuvaa"
-    else:
-        subtitle = f"haku: {location_query}"
-    card = Card(
-        title=title,
-        subtitle=subtitle,
-        footer="Digitraffic / Fintraffic • P-iv-Botti",
-    ).set_badge("KAMERA", BadgeColor.BLUE)
-    if frames:
-        caption = _format_cam_caption(station_name, frames, total_angles, selected_angle)
-        if is_single_angle:
-            card.add_image(frames[0].image_bytes, caption=caption or subtitle, max_height=460)
-        else:
-            card.add_image_grid(
-                [f.image_bytes for f in frames],
-                labels=[str(f.angle_number) for f in frames],
-                caption=caption or subtitle,
-            )
-            card.add_callout(
-                f"Näytä yksittäinen kulma: !sääkuva {location_query} <numero>",
-                tone="info",
-            )
-    card.add_callout(
-        "Säätiedot eivät ole saatavilla (OPENWEATHER_API_KEY puuttuu tai haku epäonnistui).",
-        tone="warning",
-    )
-    return card
+# Backward-compatible alias
+build_weather_fallback_text = format_weather_html

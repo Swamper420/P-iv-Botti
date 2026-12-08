@@ -1,24 +1,18 @@
 import unittest
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 from zoneinfo import ZoneInfo
 
 from bot.commands.telkkari_logic import (
-    build_channel_day_card,
-    build_invalid_channel_arg_card,
-    build_next_hour_card,
-    build_unknown_channel_card,
     clear_epg_cache,
     fetch_epg_data,
+    format_invalid_channel_arg,
     get_channel_day_schedule,
-    get_channel_day_schedule_card,
     get_next_hour_schedule,
-    get_next_hour_schedule_card,
     parse_xmltv_time,
 )
 from bot.config import TelkkariConfig
-from bot.rendering import render_card
 
 SAMPLE_XMLTV = """<?xml version="1.0" encoding="UTF-8"?>
 <tv>
@@ -70,47 +64,48 @@ class TelkkariLogicTests(unittest.TestCase):
         now = datetime(2026, 8, 2, 13, 15, 0, tzinfo=ZoneInfo("Europe/Helsinki"))
 
         res = get_channel_day_schedule(1, self.config, now=now, xml_root=root)
-        self.assertIn("📺 YLE TV1 (tänään):", res)
-        # Past programs (08:00 - 09:00) should be excluded
-        self.assertNotIn("08:00 - 09:00: Aamuuutiset", res)
-        # Currently airing and future programs for today should be included
-        self.assertIn("13:00 - 14:00: Uutiset 13:00", res)
-        self.assertIn("20:00 - 20:30: Iltauutiset", res)
-
+        self.assertIn("<b>YLE TV1</b>", res)
+        self.assertNotIn("Aamuuutiset", res)
+        self.assertIn("<code>13:00–14:00</code>", res)
+        self.assertIn("<b>Uutiset 13:00</b> <i>(nyt)</i>", res)
+        self.assertIn("<code>20:00–20:30</code>  Iltauutiset", res)
 
     def test_get_channel_day_schedule_unknown_channel(self) -> None:
         res = get_channel_day_schedule(99, self.config)
-        self.assertIn("⚠️ Tuntematon kanavanumero: 99.", res)
-        self.assertIn("1: YLE TV1", res)
+        self.assertIn("Tuntematon kanavanumero", res)
+        self.assertIn("<code>99</code>", res)
+        self.assertIn("YLE TV1", res)
+        self.assertIn("<blockquote expandable>", res)
 
     def test_get_channel_day_schedule_no_programmes(self) -> None:
         root = ET.fromstring(SAMPLE_XMLTV)
-        # Channel 3 (MTV3) has no programmes in sample
         now = datetime(2026, 8, 2, 13, 15, 0, tzinfo=ZoneInfo("Europe/Helsinki"))
         res = get_channel_day_schedule(3, self.config, now=now, xml_root=root)
         self.assertIn("ohjelmatietoja ei löytynyt", res)
-
 
     def test_get_next_hour_schedule(self) -> None:
         root = ET.fromstring(SAMPLE_XMLTV)
         now = datetime(2026, 8, 2, 13, 15, 0, tzinfo=ZoneInfo("Europe/Helsinki"))
 
         res = get_next_hour_schedule(self.config, now=now, xml_root=root)
-        self.assertIn("📺 TV-ohjelmat seuraavan tunnin aikana:", res)
-        self.assertIn("YLE TV1:", res)
-        self.assertIn("13:00 - 14:00: Uutiset 13:00", res)
-        self.assertIn("YLE TV2:", res)
-        self.assertIn("13:30 - 14:30: Pikku Kakkonen", res)
-        # Iltauutiset at 20:00 should not be included
+        self.assertIn("<b>TV-ohjelmat</b>", res)
+        self.assertIn("<b>YLE TV1</b>", res)
+        self.assertIn("<b>Uutiset 13:00</b> <i>(nyt)</i>", res)
+        self.assertIn("<b>YLE TV2</b>", res)
+        self.assertIn("<code>13:30–14:30</code>  Pikku Kakkonen", res)
         self.assertNotIn("Iltauutiset", res)
 
     def test_get_next_hour_schedule_empty(self) -> None:
         root = ET.fromstring(SAMPLE_XMLTV)
-        # Current time at 03:00 has no shows in next hour
         now = datetime(2026, 8, 2, 3, 0, 0, tzinfo=ZoneInfo("Europe/Helsinki"))
 
         res = get_next_hour_schedule(self.config, now=now, xml_root=root)
         self.assertIn("Seuraavan tunnin aikana ei löytynyt ohjelmatietoja.", res)
+
+    def test_format_invalid_channel_arg_escapes_html(self) -> None:
+        res = format_invalid_channel_arg("<script>")
+        self.assertIn("&lt;script&gt;", res)
+        self.assertIn("!telkkari 1", res)
 
     @patch("urllib.request.urlopen")
     def test_fetch_epg_data_caching(self, mock_urlopen: MagicMock) -> None:
@@ -123,104 +118,12 @@ class TelkkariLogicTests(unittest.TestCase):
         root2 = fetch_epg_data(self.config)
 
         self.assertIs(root1, root2)
-        # Verify network request was made only once due to cache
         self.assertEqual(mock_urlopen.call_count, 1)
 
     @patch("urllib.request.urlopen", side_effect=Exception("Network error"))
     def test_fetch_epg_data_failure_handled(self, mock_urlopen: MagicMock) -> None:
         res = get_channel_day_schedule(1, self.config)
         self.assertIn("TV-ohjelmatietojen haku epäonnistui", res)
-
-    def test_channel_day_card_matches_fallback_and_renders(self) -> None:
-        root = ET.fromstring(SAMPLE_XMLTV)
-        now = datetime(2026, 8, 2, 13, 15, 0, tzinfo=ZoneInfo("Europe/Helsinki"))
-
-        fallback = get_channel_day_schedule(1, self.config, now=now, xml_root=root)
-        card_fallback, card = get_channel_day_schedule_card(
-            1, self.config, now=now, xml_root=root
-        )
-        self.assertEqual(fallback, card_fallback)
-        self.assertEqual(card.title, "YLE TV1")
-        self.assertEqual(card.badge.text, "TÄNÄÄN")
-        png = render_card(card)
-        self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
-
-    def test_channel_day_card_unknown_and_empty_render(self) -> None:
-        root = ET.fromstring(SAMPLE_XMLTV)
-        now = datetime(2026, 8, 2, 13, 15, 0, tzinfo=ZoneInfo("Europe/Helsinki"))
-
-        fallback, card = get_channel_day_schedule_card(
-            99, self.config, now=now, xml_root=root
-        )
-        self.assertIn("Tuntematon kanavanumero", fallback)
-        self.assertEqual(card.title, "Tuntematon kanava")
-        self.assertTrue(render_card(card).startswith(b"\x89PNG\r\n\x1a\n"))
-
-        fallback_empty, empty_card = get_channel_day_schedule_card(
-            3, self.config, now=now, xml_root=root
-        )
-        self.assertIn("ei löytynyt", fallback_empty)
-        self.assertEqual(empty_card.badge.text, "TYHJÄ")
-        self.assertTrue(render_card(empty_card).startswith(b"\x89PNG\r\n\x1a\n"))
-
-    def test_next_hour_card_matches_fallback_and_renders(self) -> None:
-        root = ET.fromstring(SAMPLE_XMLTV)
-        now = datetime(2026, 8, 2, 13, 15, 0, tzinfo=ZoneInfo("Europe/Helsinki"))
-
-        fallback = get_next_hour_schedule(self.config, now=now, xml_root=root)
-        card_fallback, card = get_next_hour_schedule_card(
-            self.config, now=now, xml_root=root
-        )
-        self.assertEqual(fallback, card_fallback)
-        self.assertEqual(card.title, "TV-ohjelmat")
-        self.assertIn("OHJELMAA", card.badge.text)
-        png = render_card(card)
-        self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
-
-    def test_next_hour_card_empty_renders(self) -> None:
-        root = ET.fromstring(SAMPLE_XMLTV)
-        now = datetime(2026, 8, 2, 3, 0, 0, tzinfo=ZoneInfo("Europe/Helsinki"))
-
-        fallback, card = get_next_hour_schedule_card(
-            self.config, now=now, xml_root=root
-        )
-        self.assertIn("ei löytynyt ohjelmatietoja", fallback)
-        self.assertEqual(card.badge.text, "TYHJÄ")
-        self.assertTrue(render_card(card).startswith(b"\x89PNG\r\n\x1a\n"))
-
-    def test_card_fetch_failure_renders_error(self) -> None:
-        with patch("urllib.request.urlopen", side_effect=Exception("Network error")):
-            fallback, card = get_channel_day_schedule_card(1, self.config)
-            self.assertIn("haku epäonnistui", fallback)
-            self.assertEqual(card.badge.text, "VIRHE")
-            self.assertTrue(render_card(card).startswith(b"\x89PNG\r\n\x1a\n"))
-
-            fallback_next, card_next = get_next_hour_schedule_card(self.config)
-            self.assertIn("haku epäonnistui", fallback_next)
-            self.assertEqual(card_next.badge.text, "VIRHE")
-            self.assertTrue(render_card(card_next).startswith(b"\x89PNG\r\n\x1a\n"))
-
-    def test_pure_builders_render(self) -> None:
-        now = datetime(2026, 8, 2, 13, 15, 0, tzinfo=ZoneInfo("Europe/Helsinki"))
-        start = datetime(2026, 8, 2, 13, 0, 0, tzinfo=ZoneInfo("Europe/Helsinki"))
-        stop = datetime(2026, 8, 2, 14, 0, 0, tzinfo=ZoneInfo("Europe/Helsinki"))
-
-        day_card = build_channel_day_card("YLE TV1", [(start, stop, "Uutiset")], now=now)
-        self.assertTrue(render_card(day_card).startswith(b"\x89PNG\r\n\x1a\n"))
-
-        hour_card = build_next_hour_card(
-            [("YLE TV1", start, stop, "Uutiset")], now=now, next_hour_end=stop
-        )
-        self.assertTrue(render_card(hour_card).startswith(b"\x89PNG\r\n\x1a\n"))
-
-        self.assertTrue(
-            render_card(build_unknown_channel_card(99)).startswith(b"\x89PNG\r\n\x1a\n")
-        )
-        self.assertTrue(
-            render_card(build_invalid_channel_arg_card("abc")).startswith(
-                b"\x89PNG\r\n\x1a\n"
-            )
-        )
 
 
 if __name__ == "__main__":

@@ -4,17 +4,13 @@ import unittest
 from unittest.mock import AsyncMock, MagicMock
 
 from bot.commands.mumble_logic import (
-    build_mumble_summary_card,
-    build_mumble_user_card,
     format_duration,
     format_mumble_summary,
     format_user_details,
-    handle_mumble_card_command,
     handle_mumble_command,
     parse_mumble_command,
 )
 from bot.config import MumbleConfig
-from bot.rendering import render_card
 from bot.tasks.mumble_logic import (
     MumbleChannelInfo,
     MumbleServerSnapshot,
@@ -105,7 +101,7 @@ class TestMumbleLogic(unittest.IsolatedAsyncioTestCase):
             users={1: bot_user},
         )
         text = format_mumble_summary(snap, cfg)
-        self.assertIn("Käyttäjiä paikalla: <b>0</b>", text)
+        self.assertIn("<code>0 paikalla</code>", text)
         self.assertIn("Ei muita käyttäjiä kanavilla", text)
 
     def test_format_mumble_summary_with_users(self) -> None:
@@ -141,10 +137,13 @@ class TestMumbleLogic(unittest.IsolatedAsyncioTestCase):
             users={2: u1, 3: u2},
         )
         text = format_mumble_summary(snap, cfg)
-        self.assertIn("Käyttäjiä paikalla: <b>2</b>", text)
+        self.assertIn("<code>2 paikalla</code>", text)
         self.assertIn("Pelikanava", text)
         self.assertIn("Alice", text)
+        self.assertIn("[MUTE]", text)
         self.assertIn("Bob", text)
+        self.assertIn("[DEAF]", text)
+        self.assertIn("[REC]", text)
         self.assertIn("18 ms", text)
 
     def test_format_user_details(self) -> None:
@@ -167,12 +166,12 @@ class TestMumbleLogic(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Teppo", text)
         self.assertIn("Yleinen", text)
         self.assertIn("1 t 23 min", text)
-        self.assertIn("idle", text)
+        self.assertIn("5 min", text)
         self.assertIn("14.2 ms", text)
         self.assertIn("1.5.634 (Linux x86_64)", text)
         self.assertIn("72 kbps", text)
         self.assertIn("Priority speaker", text)
-        self.assertIn("0.2% hävikki", text)
+        self.assertIn("0.2 %", text)
 
     async def test_handle_mumble_command_not_configured(self) -> None:
         cfg = MumbleConfig(host="")
@@ -212,70 +211,13 @@ class TestMumbleLogic(unittest.IsolatedAsyncioTestCase):
         manager.get_snapshot.return_value = snap
 
         res = await handle_mumble_command(manager, cfg, "!mumble Kalle")
-        self.assertIn("Mumble: Kalle", res)
+        self.assertIn("Mumble — Kalle", res)
 
         res = await handle_mumble_command(manager, cfg, "!mumble kal")
-        self.assertIn("Mumble: Kalle", res)
+        self.assertIn("Mumble — Kalle", res)
 
         res = await handle_mumble_command(manager, cfg, "!mumble Tuntematon")
         self.assertIn("ei löytynyt Mumble-palvelimelta", res)
-
-    async def test_handle_mumble_card_command_summary_and_stats(self) -> None:
-        cfg = MumbleConfig(host="localhost", port=64738)
-        u = MumbleUserInfo(
-            session=10,
-            name="Kalle",
-            channel_id=1,
-            channel_name="Huone",
-            online_seconds=3660,
-            ping_ms=15.0,
-            idle_seconds=120,
-        )
-        snap = MumbleServerSnapshot(
-            is_connected=True,
-            host="localhost",
-            port=64738,
-            server_name="Localhost",
-            bot_user="Botti",
-            channels={1: MumbleChannelInfo(channel_id=1, name="Huone")},
-            users={10: u},
-        )
-        manager = MagicMock()
-        manager.refresh_stats = AsyncMock()
-        manager.get_snapshot.return_value = snap
-
-        text, card = await handle_mumble_card_command(manager, cfg, "!mumble")
-        self.assertIn("Mumble: Localhost", text)
-        self.assertIsNotNone(card)
-        assert card is not None
-        self.assertEqual(card.title, "Mumble: Localhost")
-        png_bytes = render_card(card)
-        self.assertTrue(png_bytes.startswith(b"\x89PNG\r\n\x1a\n"))
-
-        text, card = await handle_mumble_card_command(manager, cfg, "!mumble Kalle")
-        self.assertIn("Mumble: Kalle", text)
-        self.assertIsNotNone(card)
-        assert card is not None
-        self.assertEqual(card.title, "Mumble: Kalle")
-        png_bytes = render_card(card)
-        self.assertTrue(png_bytes.startswith(b"\x89PNG\r\n\x1a\n"))
-
-        empty_snap = MumbleServerSnapshot(
-            is_connected=True,
-            host="localhost",
-            port=64738,
-            server_name="Localhost",
-            bot_user="Botti",
-            channels={},
-            users={},
-        )
-        manager.get_snapshot.return_value = empty_snap
-        text, card = await handle_mumble_card_command(manager, cfg, "!mumble")
-        self.assertIn("Käyttäjiä paikalla: <b>0</b>", text)
-        self.assertIsNotNone(card)
-        assert card is not None
-        png_bytes = render_card(card)
-        self.assertTrue(png_bytes.startswith(b"\x89PNG\r\n\x1a\n"))
 
 
 if __name__ == "__main__":

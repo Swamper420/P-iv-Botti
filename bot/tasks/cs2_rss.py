@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import logging
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
@@ -73,13 +74,15 @@ def parse_cs2_rss_items(xml_text: str) -> list[Cs2UpdateItem]:
 
 
 def format_cs2_update(item: Cs2UpdateItem) -> str:
-    parts = ["🎮 CS2 update", item.title]
+    header = f"<b>CS2 update</b> — <b>{html.escape(item.title)}</b>"
+    parts = [header]
     if item.author:
-        parts.append(f"👤 {item.author}")
+        parts.append(f"<i>{html.escape(item.author)}</i>")
     if item.description:
-        parts.append(f"📝 {item.description}")
+        parts.append(f"<blockquote>{html.escape(item.description)}</blockquote>")
     if item.link:
-        parts.append(f"🔗 {item.link}")
+        safe_link = html.escape(item.link, quote=True)
+        parts.append(f'<a href="{safe_link}">Lue lisää</a>')
     return "\n".join(parts)
 
 
@@ -170,7 +173,12 @@ class Cs2RssNotifier:
             message = format_cs2_update(item)
             for chat_id in active_chat_ids:
                 try:
-                    await app.bot.send_message(chat_id=chat_id, text=message)
+                    await app.bot.send_message(
+                        chat_id=chat_id,
+                        text=message,
+                        parse_mode="HTML",
+                        disable_web_page_preview=True,
+                    )
                 except Exception:
                     LOGGER.exception("Failed to send CS2 update to chat %s", chat_id)
             if item.update_id:

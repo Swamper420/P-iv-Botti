@@ -222,56 +222,6 @@ class ConfigTests(unittest.TestCase):
                 BotConfig.from_environment()
 
 
-    def test_rendering_default_config(self) -> None:
-        env = {"TELEGRAM_BOT_TOKEN": "token"}
-        with patch("bot.config._load_env_file"):
-            with patch.dict(os.environ, env, clear=True):
-                config = BotConfig.from_environment()
-
-        self.assertEqual(config.rendering.theme, "xp")
-        self.assertEqual(config.rendering.card_width, 960)
-        self.assertEqual(config.rendering.font_family, "auto")
-        self.assertTrue(config.rendering.animated)
-        self.assertEqual(config.rendering.video_format, "mp4")
-        self.assertEqual(config.rendering.ffmpeg_path, "ffmpeg")
-        self.assertTrue(config.rendering.waifu_enabled)
-        self.assertTrue(config.rendering.sound_enabled)
-
-    def test_rendering_custom_config(self) -> None:
-        env = {
-            "TELEGRAM_BOT_TOKEN": "token",
-            "RENDER_THEME": "light",
-            "RENDER_CARD_WIDTH": "1024",
-            "RENDER_FONT_FAMILY": "hack",
-            "RENDER_ANIMATED": "false",
-            "RENDER_VIDEO_FORMAT": "gif",
-            "RENDER_FFMPEG_PATH": "/usr/local/bin/ffmpeg",
-            "RENDER_WAIFU": "false",
-            "RENDER_SOUND": "false",
-        }
-        with patch("bot.config._load_env_file"):
-            with patch.dict(os.environ, env, clear=True):
-                config = BotConfig.from_environment()
-
-        self.assertEqual(config.rendering.theme, "light")
-        self.assertEqual(config.rendering.card_width, 1024)
-        self.assertEqual(config.rendering.font_family, "hack")
-        self.assertFalse(config.rendering.animated)
-        self.assertEqual(config.rendering.video_format, "gif")
-        self.assertEqual(config.rendering.ffmpeg_path, "/usr/local/bin/ffmpeg")
-        self.assertFalse(config.rendering.waifu_enabled)
-        self.assertFalse(config.rendering.sound_enabled)
-
-    def test_invalid_rendering_width_raises_error(self) -> None:
-        for invalid_val in ["100", "5000", "not_an_int"]:
-            with patch.dict(
-                os.environ,
-                {"TELEGRAM_BOT_TOKEN": "token", "RENDER_CARD_WIDTH": invalid_val},
-                clear=False,
-            ):
-                with self.assertRaises(ValueError):
-                    BotConfig.from_environment()
-
     def test_maraton_default_config(self) -> None:
         env = {"TELEGRAM_BOT_TOKEN": "token"}
         with patch("bot.config._load_env_file"):
@@ -284,7 +234,6 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config.maraton.timezone, "Europe/Helsinki")
         self.assertEqual(config.maraton.check_interval_seconds, 60)
         self.assertEqual(config.maraton.chat_ids, ())
-        self.assertTrue(config.maraton.use_card)
 
     def test_maraton_custom_config(self) -> None:
         env = {
@@ -295,7 +244,6 @@ class ConfigTests(unittest.TestCase):
             "MARATON_TIMEZONE": "UTC",
             "MARATON_CHECK_INTERVAL_SECONDS": "120",
             "MARATON_CHAT_IDS": "-100123456, 42",
-            "MARATON_USE_CARD": "false",
         }
         with patch("bot.config._load_env_file"):
             with patch.dict(os.environ, env, clear=True):
@@ -308,7 +256,6 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config.maraton.timezone, "UTC")
         self.assertEqual(config.maraton.check_interval_seconds, 120)
         self.assertEqual(config.maraton.chat_ids, (-100123456, 42))
-        self.assertFalse(config.maraton.use_card)
 
     def test_invalid_maraton_config_raises_error(self) -> None:
         invalid_cases = [

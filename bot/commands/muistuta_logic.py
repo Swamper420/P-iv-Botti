@@ -258,7 +258,7 @@ def list_reminders(storage_dir: Path, chat_id: int) -> str:
 
         targets = r.get("targets", [])
         target_str = f" ({', '.join(targets)})" if targets else ""
-        media_str = " 📷[media]" if r.get("media") else ""
+        media_str = " [media]" if r.get("media") else ""
 
         lines.append(f"• #{rid}: {due_fmt}{target_str}{media_str} — {msg}")
 
@@ -280,7 +280,7 @@ def cancel_reminder(storage_dir: Path, chat_id: int, reminder_id: int) -> str:
         return f"Muistutusta #{reminder_id} ei löytynyt tästä chatista."
 
     save_all_reminders(storage_dir, new_reminders)
-    return f"🗑️ Muistutus #{reminder_id} poistettu."
+    return f"Muistutus #{reminder_id} poistettu."
 
 
 def get_due_reminders(storage_dir: Path, now: datetime | None = None) -> list[dict[str, Any]]:

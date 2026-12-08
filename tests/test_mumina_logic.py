@@ -13,15 +13,13 @@ from bot.commands.mumina_logic import (
     MuminaClient,
     MuminaPeer,
     MuminaSnapshot,
-    build_mumina_summary_card,
     fetch_mumina_snapshot,
     format_mumina_summary,
-    handle_mumina_card_command,
+    handle_mumina_command,
     parse_mumina_command,
     snapshot_from_ready,
 )
 from bot.config import MuminaConfig
-from bot.rendering import render_card
 
 READY = {
     "type": "ready",
@@ -105,13 +103,13 @@ class TestParseAndFormat(unittest.TestCase):
 
     def test_summary_groups_by_channel(self) -> None:
         text = format_mumina_summary(snapshot_from_ready(READY), _config())
-        self.assertIn("Mumina: Kotiserveri", text)
-        self.assertIn("Käyttäjiä paikalla: <b>4</b>", text)
-        # Channels by name, people without a channel last; icons for mute/deaf/bot.
+        self.assertIn("Mumina — Kotiserveri", text)
+        self.assertIn("<code>4 paikalla</code>", text)
+        # Channels by name, people without a channel last; tags for mute/deaf/bot.
         self.assertLess(text.index("Pelit"), text.index("Ei kanavalla"))
-        self.assertIn("<b>Teppo</b> 🔇", text)
-        self.assertIn("<b>MusicBot</b> 🤖", text)
-        self.assertIn("<b>Liisa</b> 🔕", text)
+        self.assertIn("<b>Teppo</b> <code>[MUTE]</code>", text)
+        self.assertIn("<b>MusicBot</b> <code>[BOT]</code>", text)
+        self.assertIn("<b>Liisa</b> <code>[DEAF]</code>", text)
 
     def test_summary_escapes_html(self) -> None:
         snap = MuminaSnapshot(
@@ -122,15 +120,6 @@ class TestParseAndFormat(unittest.TestCase):
         text = format_mumina_summary(snap, _config())
         self.assertIn("&lt;x&gt;", text)
         self.assertIn("&lt;b&gt;", text)
-
-    def test_cards_render(self) -> None:
-        for snap in (
-            snapshot_from_ready(READY),
-            MuminaSnapshot(is_connected=True, server_name="Tyhjä"),
-            MuminaSnapshot(is_connected=False, error_message="aikakatkaisu"),
-        ):
-            card = build_mumina_summary_card(snap, _config())
-            self.assertTrue(render_card(card))
 
 
 class _FakeClient:
@@ -146,41 +135,37 @@ class _FakeClient:
 class TestHandleCommand(unittest.IsolatedAsyncioTestCase):
     async def test_summary_and_user_lookup(self) -> None:
         client = _FakeClient(snapshot_from_ready(READY))
-        text, card = await handle_mumina_card_command(client, _config(), "!mumina")  # type: ignore[arg-type]
+        text = await handle_mumina_command(client, _config(), "!mumina")  # type: ignore[arg-type]
         self.assertIn("Kotiserveri", text)
-        self.assertIsNotNone(card)
 
-        text, card = await handle_mumina_card_command(client, _config(), "!mumina teppo")  # type: ignore[arg-type]
-        self.assertIn("Mumina: Teppo", text)
+        text = await handle_mumina_command(client, _config(), "!mumina teppo")  # type: ignore[arg-type]
+        self.assertIn("Mumina — Teppo", text)
         self.assertIn("Pelit", text)
         self.assertIn("Mykistetty", text)
-        self.assertTrue(render_card(card))
 
-        text, _ = await handle_mumina_card_command(client, _config(), "!mumina music")  # type: ignore[arg-type]
+        text = await handle_mumina_command(client, _config(), "!mumina music")  # type: ignore[arg-type]
         self.assertIn("Botti", text)
 
-        text, _ = await handle_mumina_card_command(client, _config(), "!mumina eppo")  # type: ignore[arg-type]
+        text = await handle_mumina_command(client, _config(), "!mumina eppo")  # type: ignore[arg-type]
         self.assertIn("Useampi käyttäjä", text)
 
-        text, _ = await handle_mumina_card_command(client, _config(), "!mumina Kalle")  # type: ignore[arg-type]
+        text = await handle_mumina_command(client, _config(), "!mumina Kalle")  # type: ignore[arg-type]
         self.assertIn("ei löytynyt", text)
 
     async def test_offline_lookup_shows_offline_summary(self) -> None:
         client = _FakeClient(MuminaSnapshot(is_connected=False, error_message="wrong password"))
-        text, card = await handle_mumina_card_command(client, _config(), "!mumina Teppo")  # type: ignore[arg-type]
+        text = await handle_mumina_command(client, _config(), "!mumina Teppo")  # type: ignore[arg-type]
         self.assertIn("Ei yhteyttä Mumina-palvelimeen", text)
         self.assertIn("wrong password", text)
-        self.assertIsNotNone(card)
 
     async def test_not_configured_and_help_do_not_connect(self) -> None:
         client = _FakeClient(snapshot_from_ready(READY))
-        text, _ = await handle_mumina_card_command(client, MuminaConfig(), "!mumina")  # type: ignore[arg-type]
+        text = await handle_mumina_command(client, MuminaConfig(), "!mumina")  # type: ignore[arg-type]
         self.assertIn("MUMINA_SERVER", text)
-        text, card = await handle_mumina_card_command(client, _config(), "!mumina help")  # type: ignore[arg-type]
+        text = await handle_mumina_command(client, _config(), "!mumina help")  # type: ignore[arg-type]
         self.assertIn("Mumina-komennon käyttö", text)
-        self.assertIsNotNone(card)
-        text, card = await handle_mumina_card_command(client, _config(), "!other")  # type: ignore[arg-type]
-        self.assertEqual((text, card), ("", None))
+        text = await handle_mumina_command(client, _config(), "!other")  # type: ignore[arg-type]
+        self.assertEqual(text, "")
         self.assertEqual(client.calls, 0)
 
 

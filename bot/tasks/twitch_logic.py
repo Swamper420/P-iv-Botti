@@ -26,14 +26,13 @@ class TwitchStreamNotification:
     started_at: str
 
     def format_telegram_message(self) -> str:
-        lines = [
-            f"🔴 <b>{self.broadcaster_name} is LIVE on Twitch!</b>",
-            "",
+        details = [
             f"<b>Title:</b> {self.title}" if self.title else "",
             f"<b>Category:</b> {self.game_name}" if self.game_name else "",
-            f"<b>Link:</b> <a href=\"{self.stream_url}\">{self.stream_url}</a>",
+            f'<b>Link:</b> <a href="{self.stream_url}">{self.stream_url}</a>',
         ]
-        return "\n".join([line for line in lines if line])
+        body = "\n".join([line for line in details if line])
+        return f"<b>{self.broadcaster_name}</b> <code>[LIVE]</code>\n<blockquote>{body}</blockquote>"
 
 
 @dataclass(frozen=True)
@@ -56,16 +55,15 @@ class TwitchStreamSummaryNotification:
         else:
             duration_str = f"{max(1, minutes)}m"
 
-        lines = [
-            f"🏁 <b>{self.broadcaster_name} stream ended!</b>",
-            "",
-            f"⏱ <b>Duration:</b> {duration_str}",
-            f"📊 <b>Peak Viewers:</b> {self.peak_viewers:,}" if self.peak_viewers > 0 else "",
-            f"🎮 <b>Category:</b> {self.game_name}" if self.game_name else "",
-            f"📝 <b>Title:</b> {self.title}" if self.title else "",
-            f"📹 <b>VOD:</b> <a href=\"{self.vod_url}\">{self.vod_url}</a>" if self.vod_url else f"🔗 <b>Channel:</b> <a href=\"{self.stream_url}\">{self.stream_url}</a>",
+        details = [
+            f"<b>Duration:</b> <code>{duration_str}</code>",
+            f"<b>Peak Viewers:</b> <code>{self.peak_viewers:,}</code>" if self.peak_viewers > 0 else "",
+            f"<b>Category:</b> {self.game_name}" if self.game_name else "",
+            f"<b>Title:</b> {self.title}" if self.title else "",
+            f'<b>VOD:</b> <a href="{self.vod_url}">{self.vod_url}</a>' if self.vod_url else f'<b>Channel:</b> <a href="{self.stream_url}">{self.stream_url}</a>',
         ]
-        return "\n".join([line for line in lines if line])
+        body = "\n".join([line for line in details if line])
+        return f"<b>{self.broadcaster_name}</b> <code>[ENDED]</code>\n<blockquote>{body}</blockquote>"
 
 
 @dataclass

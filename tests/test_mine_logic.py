@@ -14,13 +14,11 @@ from bot.commands.mine_logic import (
     fetch_mine_allowlist,
     fetch_mine_stats,
     fetch_mine_status,
-    handle_mine_card_command,
     handle_mine_command,
     parse_bds_player_stats,
     parse_mine_command,
 )
 from bot.config import CraftyConfig
-from bot.rendering import render_card
 
 
 class MineLogicTests(unittest.TestCase):
@@ -413,7 +411,7 @@ class MineLogicTests(unittest.TestCase):
 
         reply = add_mine_allowlist(self.config, player_name="GamerTag 123", client=client)
         client.add_to_allowlist.assert_called_once_with("bedrock-1", "GamerTag 123")
-        self.assertIn("✅ Pelaaja <b>GamerTag 123</b> lisätty palvelimen <b>Bedrock Realm</b>", reply)
+        self.assertIn("pelaaja <b>GamerTag 123</b> lisättiin palvelimen <b>Bedrock Realm</b>", reply)
         self.assertIn("allowlist add", reply)
 
     def test_add_mine_allowlist_missing_name(self) -> None:
@@ -434,7 +432,7 @@ class MineLogicTests(unittest.TestCase):
         )
 
         reply = add_mine_allowlist(self.config, player_name="ValidPlayer", client=client)
-        self.assertIn("❌ Komennon suoritus epäonnistui palvelimella <b>Bedrock Realm</b>", reply)
+        self.assertIn("komennon suoritus epäonnistui palvelimella <b>Bedrock Realm</b>", reply)
 
     def test_handle_mine_command_routing(self) -> None:
         client = MagicMock(spec=CraftyClient)
@@ -453,7 +451,7 @@ class MineLogicTests(unittest.TestCase):
         self.assertIn("Steve", list_reply)
 
         add_reply = handle_mine_command(self.config, "!mine allowlist add Alex", client=client)
-        self.assertIn("✅ Pelaaja <b>Alex</b> lisätty", add_reply)
+        self.assertIn("pelaaja <b>Alex</b> lisättiin", add_reply)
 
     def test_html_escaping_in_status_output(self) -> None:
         client = MagicMock(spec=CraftyClient)
@@ -747,8 +745,8 @@ class MineLogicTests(unittest.TestCase):
 
         reply = fetch_mine_stats(self.config, client=client)
 
-        self.assertIn("📊 <b>Bedrock SMP</b> — <i>Pelaajatilastot (1 pelaajaa):</i>", reply)
-        self.assertIn("⚪ <b>Steve</b> <i>(Ylläpitäjä (OP))</i>", reply)
+        self.assertIn("<b>Bedrock SMP</b> — <i>Pelaajatilastot (1 pelaajaa):</i>", reply)
+        self.assertIn("<b>Steve</b> <i>(Ylläpitäjä (OP))</i> <code>[OFFLINE]</code>", reply)
         self.assertIn("<code>» TILA:     </code> Poissa linjoilta", reply)
         self.assertIn("<code>» PELIAIKA: </code> <b>1 h</b> (1 istuntoa)", reply)
         self.assertIn("<code>» KUOLEMAT: </code> <b>1 kpl</b> (viimeisin: <i>fell from a high place</i>)", reply)
@@ -770,8 +768,8 @@ class MineLogicTests(unittest.TestCase):
 
         reply = fetch_mine_stats(self.config, player_query="Steve", client=client)
 
-        self.assertIn("📊 <b>Steve</b> — <i>Pelaajatilastot (Bedrock SMP)</i>", reply)
-        self.assertIn("<code>» TILA:       </code> ⚪ <b>Poissa linjoilta</b>", reply)
+        self.assertIn("<b>Steve</b> — <i>Pelaajatilastot (Bedrock SMP)</i>", reply)
+        self.assertIn("<code>» TILA:       </code> <b>Poissa linjoilta</b>", reply)
         self.assertIn("<code>» ROOLI:      </code> <b>Ylläpitäjä (OP)</b>", reply)
         self.assertIn("<code>» PELIAIKA:   </code> <b>30 min</b>", reply)
         self.assertIn("<code>» ISTUNNOT:   </code> <b>1 kpl</b>", reply)
@@ -812,7 +810,7 @@ class MineLogicTests(unittest.TestCase):
             self.config, server_query="Xbox", player_query="Gamer 123", client=client
         )
 
-        self.assertIn("📊 <b>Xbox Gamer 123</b> — <i>Pelaajatilastot (Bedrock SMP)</i>", reply)
+        self.assertIn("<b>Xbox Gamer 123</b> — <i>Pelaajatilastot (Bedrock SMP)</i>", reply)
         self.assertIn("<code>» PELIAIKA:   </code> <b>45 min</b>", reply)
 
     def test_handle_mine_command_stats_routing(self) -> None:
@@ -826,95 +824,8 @@ class MineLogicTests(unittest.TestCase):
         client.get_online_players.return_value = []
 
         reply = handle_mine_command(self.config, "!mine stats", client=client)
-        self.assertIn("📊 <b>Bedrock SMP</b> — <i>Pelaajatilastot (1 pelaajaa):</i>", reply)
+        self.assertIn("<b>Bedrock SMP</b> — <i>Pelaajatilastot (1 pelaajaa):</i>", reply)
         self.assertIn("Steve", reply)
-
-    def test_handle_mine_card_command_status(self) -> None:
-        client = MagicMock(spec=CraftyClient)
-        client.get_servers.return_value = [
-            {
-                "server_id": "bds-1",
-                "server_name": "Bedrock SMP",
-                "running": True,
-                "server_port": 19132,
-                "world_name": "Bedrock World",
-            }
-        ]
-        client.get_server_stats.return_value = {
-            "running": True,
-            "online": 2,
-            "max_players": 10,
-            "players": ["Steve", "Alex"],
-            "cpu": 12.5,
-            "mem_percent": 35.0,
-            "mem": 1024 * 1024 * 512,
-            "version": "1.21.20",
-        }
-
-        reply_text, card = handle_mine_card_command(self.config, "!mine", client=client)
-        self.assertIn("PÄÄLLÄ", reply_text)
-        self.assertIsNotNone(card)
-        self.assertEqual(card.title, "Bedrock SMP")
-        self.assertEqual(card.badge.text, "ONLINE")
-        # Verify card can be rendered into valid PNG image
-        png_bytes = render_card(card)
-        self.assertTrue(png_bytes.startswith(b"\x89PNG\r\n\x1a\n"))
-
-    def test_handle_mine_card_command_allowlist(self) -> None:
-        client = MagicMock(spec=CraftyClient)
-        client.get_servers.return_value = [
-            {"server_id": "bds-1", "server_name": "Bedrock SMP"}
-        ]
-        client.get_server_allowlist.return_value = ["Steve", "Alex", "Notch"]
-
-        reply_text, card = handle_mine_card_command(self.config, "!mine allowlist", client=client)
-        self.assertIn("Sallitut pelaajat (3)", reply_text)
-        self.assertIsNotNone(card)
-        self.assertEqual(card.badge.text, "3 PELAAJAA")
-        png_bytes = render_card(card)
-        self.assertTrue(png_bytes.startswith(b"\x89PNG\r\n\x1a\n"))
-
-    def test_handle_mine_card_command_allowlist_add(self) -> None:
-        client = MagicMock(spec=CraftyClient)
-        client.get_servers.return_value = [
-            {"server_id": "bds-1", "server_name": "Bedrock SMP"}
-        ]
-        client.add_to_allowlist.return_value = True
-
-        reply_text, card = handle_mine_card_command(self.config, "!mine allowlist add Jeb", client=client)
-        self.assertIn("lisätty", reply_text)
-        self.assertIsNotNone(card)
-        self.assertEqual(card.badge.text, "LISÄTTY")
-        png_bytes = render_card(card)
-        self.assertTrue(png_bytes.startswith(b"\x89PNG\r\n\x1a\n"))
-
-    def test_handle_mine_card_command_stats_single_player(self) -> None:
-        client = MagicMock(spec=CraftyClient)
-        client.get_servers.return_value = [
-            {"server_id": "bds-1", "server_name": "Bedrock SMP"}
-        ]
-        client.get_server_logs.return_value = [
-            "[2026-08-27 12:00:00 INFO] Player connected: Steve, xuid: 1111",
-            "[2026-08-27 12:05:00 INFO] Steve fell from a high place",
-            "[2026-08-27 13:00:00 INFO] Player disconnected: Steve, xuid: 1111",
-        ]
-        client.get_server_allowlist_entries.return_value = [{"name": "Steve", "xuid": "1111"}]
-        client.get_server_permissions.return_value = {"1111": "operator"}
-        client.get_online_players.return_value = []
-
-        reply_text, card = handle_mine_card_command(self.config, "!mine stats Steve", client=client)
-        self.assertIn("Pelaajatilastot", reply_text)
-        self.assertIsNotNone(card)
-        self.assertEqual(card.title, "Steve")
-        png_bytes = render_card(card)
-        self.assertTrue(png_bytes.startswith(b"\x89PNG\r\n\x1a\n"))
-
-    def test_handle_mine_card_command_unconfigured(self) -> None:
-        unconfigured = CraftyConfig()
-        reply_text, card = handle_mine_card_command(unconfigured, "!mine")
-        self.assertIn("ei ole määritetty", reply_text)
-        self.assertIsNotNone(card)
-        self.assertEqual(card.badge.text, "EI KÄYTÖSSÄ")
 
 
 if __name__ == "__main__":

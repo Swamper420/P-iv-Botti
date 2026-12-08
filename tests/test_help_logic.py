@@ -8,10 +8,12 @@ class HelpLogicTests(unittest.TestCase):
         reply = build_help_reply(("!sääkuva <kaupunki>", "!help", "!hoi", "!help"))
         self.assertEqual(
             reply,
-            "Käytettävissä olevat komennot:\n"
-            "- `!help`\n"
-            "- `!hoi`\n"
-            "- `!sääkuva <kaupunki>`",
+            "<b>Käytettävissä olevat komennot</b>\n"
+            "<blockquote>"
+            "• <code>!help</code>\n"
+            "• <code>!hoi</code>\n"
+            "• <code>!sääkuva &lt;kaupunki&gt;</code>"
+            "</blockquote>",
         )
 
 

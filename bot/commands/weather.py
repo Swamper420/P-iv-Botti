@@ -6,22 +6,21 @@ import re
 from collections.abc import Awaitable, Callable
 from io import BytesIO
 
-from telegram import InputFile, Update
+from telegram import InputFile, InputMediaPhoto, Update
 from telegram.constants import ChatAction
 from telegram.ext import Application, ContextTypes, MessageHandler, filters
 
 from bot.commands.common import command_handler
-from bot.commands.message_utils import reply_in_chunks, reply_with_card
+from bot.commands.message_utils import reply_in_chunks, reply_with_image
 from bot.commands.weather_logic import (
-    build_weather_card,
-    build_weather_error_card,
-    build_weather_fallback_text,
+    format_weather_error_html,
+    format_weather_html,
+    get_cam_display_frames,
     get_openweather_details,
     get_weather_cam_details,
     parse_weather_camera_location,
 )
 from bot.config import BotConfig
-from bot.rendering import theme_from_config
 
 COMMAND_USAGE = "!sääkuva <kaupunki> [kulma]"
 
@@ -32,11 +31,11 @@ def _safe_filename(camera_id: str | None, fallback: str = "saakuva") -> str:
     if camera_id:
         cleaned = re.sub(r"[^A-Za-z0-9_-]+", "_", camera_id).strip("_")
         if cleaned:
-            return f"saakuva-{cleaned}.png"
+            return f"saakuva-{cleaned}.jpg"
     safe_query = re.sub(r"[^A-Za-z0-9_-]+", "_", fallback).strip("_")
     if safe_query:
-        return f"saakuva-{safe_query}.png"
-    return "saakuva.png"
+        return f"saakuva-{safe_query}.jpg"
+    return "saakuva.jpg"
 
 
 def _display_query(location: str, angle: int | None) -> str:
@@ -61,8 +60,10 @@ def _build_handler(
         if not location:
             await reply_in_chunks(
                 update,
-                "Käyttö: `!sääkuva <kaupunki> [kulma]` (esim. `!sääkuva Helsinki`, `!sääkuva Helsinki 2`)",
+                "<b>Käyttö:</b> <code>!sääkuva &lt;kaupunki&gt; [kulma]</code>\n"
+                "<i>Esim. <code>!sääkuva Helsinki</code> tai <code>!sääkuva Helsinki 2</code></i>",
                 config.max_reply_length,
+                parse_mode="HTML",
             )
             return
 
@@ -81,73 +82,58 @@ def _build_handler(
 
         query_for_text = _display_query(location, angle)
 
-        # Both missing: render a compact error card (picture pipeline stays consistent).
         if cam_result.image_bytes is None and weather_info is None:
             error_text = cam_result.error or "Sijaintia ei löytynyt"
-            try:
-                error_card = build_weather_error_card(error_text, query_for_text)
-                await reply_with_card(
-                    update,
-                    card=error_card,
-                    theme=theme_from_config(config.rendering),
-                    fallback_text=f"⚠️ {error_text}",
-                    filename=_safe_filename(cam_result.camera_id, query_for_text),
-                    max_reply_length=config.max_reply_length,
-                )
-            except Exception:
-                LOGGER.exception("Weather error-card rendering failed")
-                await reply_in_chunks(
-                    update, f"⚠️ {error_text}", config.max_reply_length
-                )
-            return
-
-        # Build the pleasing informative composite card (photo grid + weather facts).
-        try:
-            card = build_weather_card(location, cam=cam_result, weather=weather_info)
-            fallback_text = build_weather_fallback_text(
-                location, cam=cam_result, weather=weather_info
-            )
-        except Exception:
-            LOGGER.exception("Weather card building failed")
-            # Graceful degradation to legacy behaviour: raw photo + error note.
-            if cam_result.image_bytes is not None:
-                photo = InputFile(
-                    BytesIO(cam_result.image_bytes),
-                    filename=f"{cam_result.camera_id or 'saakuva'}.jpg",
-                )
-                await message.reply_photo(photo=photo)
-            else:
-                await reply_in_chunks(
-                    update,
-                    f"⚠️ {cam_result.error or 'Sääkuvan haku epäonnistui'}",
-                    config.max_reply_length,
-                )
-            return
-
-        try:
-            await reply_with_card(
+            await reply_in_chunks(
                 update,
-                card=card,
-                theme=theme_from_config(config.rendering),
-                fallback_text=fallback_text,
-                filename=_safe_filename(cam_result.camera_id, query_for_text),
-                max_reply_length=config.max_reply_length,
+                format_weather_error_html(error_text, query_for_text),
+                config.max_reply_length,
+                parse_mode="HTML",
             )
-        except Exception:
-            LOGGER.exception("Weather card sending failed, falling back to raw photo")
-            # Last-resort fallback: raw camera photo so the user still gets the image.
-            if cam_result.image_bytes is not None:
-                try:
-                    photo = InputFile(
-                        BytesIO(cam_result.image_bytes),
-                        filename=f"{cam_result.camera_id or 'saakuva'}.jpg",
+            return
+
+        report_html = format_weather_html(
+            location, cam=cam_result, weather=weather_info
+        )
+        frames = get_cam_display_frames(cam_result)
+
+        if len(frames) > 1:
+            try:
+                media = [
+                    InputMediaPhoto(
+                        media=InputFile(
+                            BytesIO(frame.image_bytes),
+                            filename=_safe_filename(frame.camera_id, query_for_text),
+                        ),
+                        caption=report_html if idx == 0 else None,
+                        parse_mode="HTML" if idx == 0 else None,
                     )
-                    await message.reply_photo(photo=photo, caption=fallback_text)
-                except Exception:
-                    LOGGER.exception("Weather raw-photo fallback also failed")
-                    await reply_in_chunks(update, fallback_text, config.max_reply_length)
-            else:
-                await reply_in_chunks(update, fallback_text, config.max_reply_length)
+                    for idx, frame in enumerate(frames)
+                ]
+                await message.reply_media_group(media=media)
+                return
+            except Exception:
+                LOGGER.exception(
+                    "Weather media group failed, falling back to single photo"
+                )
+
+        if frames:
+            await reply_with_image(
+                update,
+                image=frames[0].image_bytes,
+                caption=report_html,
+                fallback_text=report_html,
+                filename=_safe_filename(frames[0].camera_id, query_for_text),
+                max_reply_length=config.max_reply_length,
+                parse_mode="HTML",
+            )
+        else:
+            await reply_in_chunks(
+                update,
+                report_html,
+                config.max_reply_length,
+                parse_mode="HTML",
+            )
 
     return handle_weather
 

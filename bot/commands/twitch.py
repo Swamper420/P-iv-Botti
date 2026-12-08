@@ -30,7 +30,13 @@ def _build_handler(
             config.twitch,
             channel_name=channel_name or None,
         )
-        await reply_in_chunks(update, reply_text, config.max_reply_length, parse_mode="HTML")
+        await reply_in_chunks(
+            update,
+            reply_text,
+            config.max_reply_length,
+            parse_mode="HTML",
+            disable_web_page_preview=True,
+        )
 
     return handle_twitch
 

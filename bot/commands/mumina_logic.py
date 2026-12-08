@@ -22,8 +22,6 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from bot.rendering import Badge, BadgeColor, Card
-
 if TYPE_CHECKING:
     from bot.config import MuminaConfig
 
@@ -31,7 +29,6 @@ BRIDGE_PROTOCOL_VERSION = 1
 _BRIDGE_LINE_LIMIT = 1 << 20
 _QUIT_TIMEOUT_SECONDS = 3.0
 _NO_CHANNEL = "Ei kanavalla"
-_FOOTER = "P-iv-Botti Mumina"
 
 
 @dataclass(frozen=True)
@@ -232,23 +229,17 @@ class MuminaClient:
             return snapshot
 
 
-def _status_icons(peer: MuminaPeer) -> str:
-    icons = []
+def _status_tags(peer: MuminaPeer) -> str:
+    tags: list[str] = []
     if peer.self_deafened:
-        icons.append("🔕")
+        tags.append("DEAF")
     elif peer.self_muted:
-        icons.append("🔇")
+        tags.append("MUTE")
     if peer.is_bot:
-        icons.append("🤖")
-    return "".join(icons)
-
-
-def _status_badge(peer: MuminaPeer) -> Badge:
-    if peer.self_deafened:
-        return Badge("DEAF", BadgeColor.RED)
-    if peer.self_muted:
-        return Badge("MUTE", BadgeColor.YELLOW)
-    return Badge("ÄÄNESSÄ", BadgeColor.GREEN)
+        tags.append("BOT")
+    if not tags:
+        return ""
+    return " " + " ".join(f"<code>[{t}]</code>" for t in tags)
 
 
 def _status_text(peer: MuminaPeer) -> str:
@@ -285,162 +276,80 @@ def _server_label(snapshot: MuminaSnapshot) -> str:
 
 def _offline_text(snapshot: MuminaSnapshot, config: MuminaConfig) -> str:
     err = f" ({html.escape(snapshot.error_message)})" if snapshot.error_message else ""
-    return f"⚠️ <b>Ei yhteyttä Mumina-palvelimeen</b> (<code>{html.escape(config.server)}</code>){err}."
+    return f"<b>Ei yhteyttä Mumina-palvelimeen</b> (<code>{html.escape(config.server)}</code>){err}."
 
 
 def format_mumina_summary(snapshot: MuminaSnapshot, config: MuminaConfig) -> str:
     if not snapshot.is_connected:
         return _offline_text(snapshot, config)
     lines = [
-        f"🎧 <b>Mumina: {html.escape(_server_label(snapshot))}</b>",
-        f"Käyttäjiä paikalla: <b>{len(snapshot.peers)}</b>",
+        f"<b>Mumina — {html.escape(_server_label(snapshot))}</b> · <code>{len(snapshot.peers)} paikalla</code>",
         "",
     ]
     if not snapshot.peers:
         lines.append("<i>Ei muita käyttäjiä palvelimella.</i>")
         return "\n".join(lines)
     for channel_name, peers in _grouped(snapshot):
-        lines.append(f"📁 <b>{html.escape(channel_name)}</b>")
+        ch_lines = [f"<b>{html.escape(channel_name)}</b> <i>({len(peers)})</i>"]
         for peer in peers:
-            icons = _status_icons(peer)
-            lines.append(f"  • <b>{html.escape(peer.nickname)}</b>{' ' + icons if icons else ''}")
-        lines.append("")
+            ch_lines.append(f"• <b>{html.escape(peer.nickname)}</b>{_status_tags(peer)}")
+        lines.append("<blockquote>" + "\n".join(ch_lines) + "</blockquote>")
     return "\n".join(lines).rstrip()
 
 
-def build_mumina_summary_card(snapshot: MuminaSnapshot, config: MuminaConfig) -> Card:
-    server = _server_label(snapshot)
-    if not snapshot.is_connected:
-        err = f" ({snapshot.error_message})" if snapshot.error_message else ""
-        return (
-            Card(title=f"Mumina: {server}", subtitle=config.server, footer=_FOOTER, accent_color="#ef4444")
-            .set_badge("OFFLINE", BadgeColor.RED)
-            .add_callout(f"Ei yhteyttä Mumina-palvelimeen{err}.", tone="error")
-        )
-
-    total = len(snapshot.peers)
-    card = Card(
-        title=f"Mumina: {server}",
-        subtitle=config.server,
-        footer=f"Kanavia: {len(snapshot.channels)} • {_FOOTER}",
-        accent_color="#22c55e" if total > 0 else "#64748b",
-    ).set_badge(f"{total} ONLINE", BadgeColor.GREEN if total > 0 else BadgeColor.GRAY)
-    if total == 0:
-        card.add_callout("Ei käyttäjiä palvelimella.", tone="info")
-        return card
-
-    for channel_name, peers in _grouped(snapshot):
-        card.add_section(channel_name, right_text=f"{len(peers)} hlö")
-        rows: list[list[str | Badge]] = [
-            [
-                peer.nickname,
-                Badge("BOT", BadgeColor.PURPLE) if peer.is_bot else "Ihminen",
-                _status_badge(peer),
-            ]
-            for peer in peers
-        ]
-        card.add_table(
-            headers=["Käyttäjä", "Tyyppi", "Tila"],
-            rows=rows,
-            alignments=["left", "center", "center"],
-            col_widths=[2.6, 1.2, 1.4],
-            primary_col=0,
-            bold_cols=[0],
-        )
-    return card
-
-
 def format_mumina_user(peer: MuminaPeer, snapshot: MuminaSnapshot) -> str:
-    lines = [
-        f"👤 <b>Mumina: {html.escape(peer.nickname)}</b>",
-        f"• Kanava: <b>{html.escape(snapshot.channel_name(peer.channel_id))}</b>",
-        f"• Tila: <b>{_status_text(peer)}</b>",
+    details = [
+        f"<b>Kanava:</b> {html.escape(snapshot.channel_name(peer.channel_id))}",
+        f"<b>Tila:</b> {_status_text(peer)}",
     ]
     if peer.is_bot:
-        lines.append("• Tyyppi: <b>🤖 Botti</b>")
-    return "\n".join(lines)
-
-
-def build_mumina_user_card(peer: MuminaPeer, snapshot: MuminaSnapshot) -> Card:
-    badge = _status_badge(peer)
-    accent = {BadgeColor.RED: "#ef4444", BadgeColor.YELLOW: "#eab308"}.get(badge.color, "#22c55e")
+        details.append("<b>Tyyppi:</b> Botti")
     return (
-        Card(
-            title=f"Mumina: {peer.nickname}",
-            subtitle=f"Kanava: {snapshot.channel_name(peer.channel_id)}",
-            footer=f"Palvelin: {_server_label(snapshot)} • {_FOOTER}",
-            accent_color=accent,
-        )
-        .set_badge("BOT" if peer.is_bot else "ONLINE", BadgeColor.PURPLE if peer.is_bot else badge.color)
-        .add_key_values(
-            [
-                ("Kanava", snapshot.channel_name(peer.channel_id)),
-                ("Tila", badge),
-                ("Tyyppi", "Botti" if peer.is_bot else "Ihminen"),
-            ],
-            columns=2,
-        )
+        f"<b>Mumina — {html.escape(peer.nickname)}</b> · <i>{html.escape(_server_label(snapshot))}</i>\n"
+        "<blockquote>" + "\n".join(details) + "</blockquote>"
     )
 
 
-def _help() -> tuple[str, Card]:
-    text = (
-        "🎧 <b>Mumina-komennon käyttö:</b>\n\n"
-        "• <code>!mumina</code> — Näytä Mumina-palvelimen käyttäjät ja kanavat\n"
-        "• <code>!mumina &lt;käyttäjä&gt;</code> — Näytä tietyn käyttäjän kanava ja tila"
+def _help() -> str:
+    return (
+        "<b>Mumina-komennon käyttö</b>\n"
+        "<blockquote>"
+        "• <code>!mumina</code> — Näytä palvelimen käyttäjät ja kanavat\n"
+        "• <code>!mumina &lt;käyttäjä&gt;</code> — Näytä käyttäjän kanava ja tila"
+        "</blockquote>"
     )
-    card = (
-        Card(title="Mumina Ohje", footer=_FOOTER)
-        .set_badge("OHJE", BadgeColor.BLUE)
-        .add_text("!mumina — Näytä Mumina-palvelimen käyttäjät ja kanavat")
-        .add_text("!mumina <käyttäjä> — Näytä käyttäjän kanava ja tila")
-        .add_code_block("!mumina\n!mumina Teppo")
-    )
-    return text, card
 
 
-def _find_user(snapshot: MuminaSnapshot, target: str) -> tuple[str, Card]:
+def _find_user(snapshot: MuminaSnapshot, target: str) -> str:
     wanted = target.strip().casefold()
     exact = [p for p in snapshot.peers if p.nickname.casefold() == wanted]
     matches = exact or [p for p in snapshot.peers if wanted in p.nickname.casefold()]
     if len(matches) == 1:
-        return format_mumina_user(matches[0], snapshot), build_mumina_user_card(matches[0], snapshot)
+        return format_mumina_user(matches[0], snapshot)
     if len(matches) > 1:
         names = ", ".join(f"<code>{html.escape(p.nickname)}</code>" for p in matches)
-        card = (
-            Card(title="Mumina Haku", subtitle=f"Hakusana: {target}", footer=_FOOTER)
-            .set_badge("USEITA TULOKSIA", BadgeColor.YELLOW)
-            .add_text("Useampi käyttäjä vastaa hakua:\n" + ", ".join(p.nickname for p in matches))
-        )
-        return f"❓ Useampi käyttäjä vastaa hakua '<b>{html.escape(target)}</b>': {names}", card
-    card = (
-        Card(title="Mumina Haku", subtitle=f"Hakusana: {target}", footer=_FOOTER)
-        .set_badge("EI LÖYTYNYT", BadgeColor.RED)
-        .add_text(f"Käyttäjää '{target}' ei löytynyt Mumina-palvelimelta.")
-    )
-    return f"❌ Käyttäjää '<b>{html.escape(target)}</b>' ei löytynyt Mumina-palvelimelta.", card
+        return f"Useampi käyttäjä vastaa hakua <b>{html.escape(target)}</b>: {names}"
+    return f"Käyttäjää <b>{html.escape(target)}</b> ei löytynyt Mumina-palvelimelta."
 
 
-async def handle_mumina_card_command(
+async def handle_mumina_command(
     client: MuminaClient,
     config: MuminaConfig,
     command_text: str,
-) -> tuple[str, Card | None]:
-    """Returns (html_reply_text, card_or_none) for a !mumina message."""
+) -> str:
+    """Returns Telegram HTML reply text for a !mumina message."""
     is_match, action, target = parse_mumina_command(command_text)
     if not is_match:
-        return "", None
+        return ""
     if action == "help":
         return _help()
     if not config.is_configured:
-        card = (
-            Card(title="Mumina", footer=_FOOTER)
-            .set_badge("EI KÄYTÖSSÄ", BadgeColor.GRAY)
-            .add_text("Mumina ei ole käytössä. Aseta MUMINA_SERVER .env-tiedostoon.")
+        return (
+            "<b>Mumina ei ole käytössä.</b> "
+            "<i>Aseta <code>MUMINA_SERVER</code> .env-tiedostoon.</i>"
         )
-        return "⚠️ <b>Mumina ei ole käytössä.</b> Aseta <code>MUMINA_SERVER</code> .env-tiedostoon.", card
 
     snapshot = await client.get_snapshot()
     if action == "user" and target and snapshot.is_connected:
         return _find_user(snapshot, target)
-    return format_mumina_summary(snapshot, config), build_mumina_summary_card(snapshot, config)
+    return format_mumina_summary(snapshot, config)

@@ -8,7 +8,6 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from bot.config import MaratonConfig
-from bot.rendering import BadgeColor, Card
 from bot.storage import load_json_data, save_json_data
 
 MARATON_STATE_FILE = "maraton_state.json"
@@ -76,7 +75,7 @@ class PhaseDefinition:
     key: str
     name: str
     threat_label: str
-    badge_color: BadgeColor
+    badge_color: str
     accent_color: str
     dread_percent: int
     headlines: tuple[str, ...]
@@ -90,7 +89,7 @@ PHASES: tuple[PhaseDefinition, ...] = (
         key="shadow",
         name="Peruskunto • Varjo horisontissa",
         threat_label="TASO 1: VARJO",
-        badge_color=BadgeColor.BLUE,
+        badge_color="blue",
         accent_color="#38bdf8",
         dread_percent=18,
         headlines=(
@@ -127,7 +126,7 @@ PHASES: tuple[PhaseDefinition, ...] = (
         key="winter_grind",
         name="Pohjatyö • Kukaan ei tule pelastamaan",
         threat_label="TASO 2: VAROITUS",
-        badge_color=BadgeColor.YELLOW,
+        badge_color="yellow",
         accent_color="#eab308",
         dread_percent=34,
         headlines=(
@@ -164,7 +163,7 @@ PHASES: tuple[PhaseDefinition, ...] = (
         key="engine_up",
         name="Määrä ja vauhti • Kone käyntiin",
         threat_label="TASO 3: KOHOAVA UHKA",
-        badge_color=BadgeColor.YELLOW,
+        badge_color="yellow",
         accent_color="#f59e0b",
         dread_percent=50,
         headlines=(
@@ -201,7 +200,7 @@ PHASES: tuple[PhaseDefinition, ...] = (
         key="lactate_truth",
         name="Tehovaihe • Maitohappo odottaa",
         threat_label="TASO 4: KORKEA HÄLYTYS",
-        badge_color=BadgeColor.RED,
+        badge_color="red",
         accent_color="#f97316",
         dread_percent=68,
         headlines=(
@@ -238,7 +237,7 @@ PHASES: tuple[PhaseDefinition, ...] = (
         key="critical_sharpen",
         name="Kilpailuvauhti • Tuho tai kunnia",
         threat_label="TASO 5: KRIITTINEN",
-        badge_color=BadgeColor.RED,
+        badge_color="red",
         accent_color="#ef4444",
         dread_percent=82,
         headlines=(
@@ -275,7 +274,7 @@ PHASES: tuple[PhaseDefinition, ...] = (
         key="pre_storm",
         name="Loppusilaus • Hätätila päällä",
         threat_label="TASO 6: HÄTÄTILA",
-        badge_color=BadgeColor.RED,
+        badge_color="red",
         accent_color="#dc2626",
         dread_percent=91,
         headlines=(
@@ -312,7 +311,7 @@ PHASES: tuple[PhaseDefinition, ...] = (
         key="final_countdown",
         name="Punainen hälytys • Viimeiset päivät",
         threat_label="TASO 7: PUNAINEN HÄLYTYS",
-        badge_color=BadgeColor.RED,
+        badge_color="red",
         accent_color="#b91c1c",
         dread_percent=97,
         headlines=(
@@ -399,7 +398,7 @@ class MaratonBriefing:
     phase_name: str
     threat_label: str
     badge_text: str
-    badge_color: BadgeColor
+    badge_color: str
     accent_color: str
     progress_percent: float
     dread_percent: int
@@ -529,7 +528,7 @@ def build_maraton_briefing(
             phase_name="KISAPÄIVÄ • Ratina kutsuu",
             threat_label="TUOMIOPÄIVÄ",
             badge_text="KISAPÄIVÄ",
-            badge_color=BadgeColor.RED,
+            badge_color="red",
             accent_color="#ef4444",
             progress_percent=100.0,
             dread_percent=100,
@@ -566,7 +565,7 @@ def build_maraton_briefing(
             phase_name="Jälkipyykki • Maali ylitetty",
             threat_label="SUORITETTU",
             badge_text="OHI ON",
-            badge_color=BadgeColor.GREEN,
+            badge_color="green",
             accent_color="#22c55e",
             progress_percent=100.0,
             dread_percent=0,
@@ -637,148 +636,64 @@ def build_maraton_briefing(
     )
 
 
-def format_maraton_caption(briefing: MaratonBriefing) -> str:
-    """Short HTML caption (<1024 chars) to accompany the rendered countdown card."""
-    date_str = format_finnish_date(briefing.event_date)
-    if briefing.is_race_day:
-        return (
-            f"🚨 <b>TAMPERE MARATON 2027 — KISAPÄIVÄ ({date_str})!</b>\n"
-            f"🔥 {html.escape(briefing.headline)}\n"
-            f"🏃 {html.escape(briefing.workout_detail)}"
-        )
-    if briefing.is_post_race:
-        return (
-            f"🏁 <b>TAMPERE MARATON 2027 ({date_str})</b>\n"
-            f"{html.escape(briefing.headline)}"
-        )
-
-    icon = "🚨" if briefing.days_remaining <= 30 else ("⚠️" if briefing.days_remaining <= 120 else "⏳")
-    lines = [
-        f"{icon} <b>TAMPERE MARATON 2027 — MARATONVIESTI ({briefing.days_remaining} pv jäljellä)</b>",
-    ]
-    if briefing.milestone_banner:
-        lines.append(f"🔥 <b>{html.escape(briefing.milestone_banner)}</b>")
-    lines.append(f"💀 <i>{html.escape(briefing.headline)}</i>")
-    lines.append(f"🏃 <b>{html.escape(briefing.weekday_name)}:</b> {html.escape(briefing.workout_detail)}")
-    return "\n".join(lines)
+def _progress_bar(percent: float, width: int = 14) -> str:
+    clamped = max(0.0, min(100.0, percent))
+    filled = int(round((clamped / 100.0) * width))
+    return "[" + ("█" * filled) + ("░" * (width - filled)) + f"] {clamped:.0f} %"
 
 
 def format_maraton_text(briefing: MaratonBriefing) -> str:
-    """Full HTML-formatted Telegram message (used directly or as card fallback)."""
+    """Full Telegram HTML message for the daily briefing and !maraton command."""
     date_str = format_finnish_date(briefing.event_date)
 
     if briefing.is_post_race:
         return "\n".join(
             [
-                f"🏁 <b>TAMPERE MARATON 2027 — MARATONVIESTI ({date_str})</b>",
+                f"<b>TAMPERE MARATON 2027 — MARATONVIESTI</b> ({date_str})",
                 "",
                 f"<b>{html.escape(briefing.headline)}</b>",
-                html.escape(briefing.dispatch),
+                f"<blockquote>{html.escape(briefing.dispatch)}</blockquote>",
                 "",
-                f"🧘 <b>{html.escape(briefing.workout_title)}:</b> {html.escape(briefing.workout_detail)}",
-                f"💡 <b>Vinkki:</b> {html.escape(briefing.coach_tip)}",
+                f"<b>{html.escape(briefing.workout_title)}:</b> {html.escape(briefing.workout_detail)}",
+                f"<i>Valmentajan vinkki: {html.escape(briefing.coach_tip)}</i>",
             ]
         )
 
-    header_icon = "🚨" if briefing.days_remaining <= 30 else ("🔥" if briefing.days_remaining <= 120 else "⏳")
     countdown_line = (
-        "🚨 <b>KISAPÄIVÄ ON TÄÄLLÄ!</b>"
+        "<b>KISAPÄIVÄ ON TÄÄLLÄ</b>"
         if briefing.is_race_day
-        else f"⏱ <b>{briefing.days_remaining} päivää</b> ({briefing.weeks_remaining} vko) lähtölaukaukseen • {html.escape(briefing.threat_label)}"
+        else (
+            f"<b>{briefing.days_remaining} päivää</b> ({briefing.weeks_remaining} vko) "
+            f"lähtölaukaukseen · <code>{html.escape(briefing.threat_label)}</code>"
+        )
     )
 
     lines = [
-        f"{header_icon} <b>TAMPERE MARATON 2027 — MARATONVIESTI</b> ({date_str})",
+        f"<b>TAMPERE MARATON 2027 — MARATONVIESTI</b> · <i>{date_str}</i>",
         countdown_line,
-        f"📍 Vaihe: <b>{html.escape(briefing.phase_name)}</b>",
+        f"<b>Vaihe:</b> {html.escape(briefing.phase_name)}",
+        f"<code>{_progress_bar(briefing.progress_percent)}</code>  <i>paine {briefing.dread_percent} %</i>",
         "",
     ]
 
     if briefing.milestone_banner:
-        lines.append(f"⚡ <b>{html.escape(briefing.milestone_banner)}</b>")
+        lines.append(f"<b>{html.escape(briefing.milestone_banner)}</b>")
         lines.append("")
 
+    leg = briefing.relay_spotlight
     lines.extend(
         [
-            f"💀 <b>{html.escape(briefing.headline)}</b>",
-            html.escape(briefing.dispatch),
+            f"<blockquote><b>{html.escape(briefing.headline)}</b>\n{html.escape(briefing.dispatch)}</blockquote>",
             "",
-            f"🏃 <b>{html.escape(briefing.workout_title)}:</b>",
+            f"<b>{html.escape(briefing.workout_title)}</b>",
             html.escape(briefing.workout_detail),
-            "",
-            f"🧠 <b>Valmentajan vinkki:</b> {html.escape(briefing.coach_tip)}",
+            f"<i>Valmentajan vinkki: {html.escape(briefing.coach_tip)}</i>",
             "",
             (
-                f"🎯 <b>Osuusnosto — {briefing.relay_spotlight.number}. osuus "
-                f"({briefing.relay_spotlight.distance_km}, {html.escape(briefing.relay_spotlight.role)}):</b> "
-                f"{html.escape(briefing.relay_spotlight.danger_note)}. "
-                f"{html.escape(briefing.relay_spotlight.tactical_tip)}"
+                f"<blockquote expandable><b>Osuusnosto — {leg.number}. osuus "
+                f"({leg.distance_km}, {html.escape(leg.role)})</b>\n"
+                f"{html.escape(leg.danger_note)}. {html.escape(leg.tactical_tip)}</blockquote>"
             ),
         ]
     )
     return "\n".join(lines)
-
-
-def build_maraton_card(briefing: MaratonBriefing) -> Card:
-    """Builds a high-contrast dark-mode sharp-cornered Card for the daily briefing."""
-    date_str = format_finnish_date(briefing.event_date)
-    card = Card(
-        title="TAMPERE MARATON 2027",
-        subtitle=f"MARATONVIESTI • {date_str} • RATINAN STADION",
-        accent_color=briefing.accent_color,
-        footer="42,195 km • 4 osuutta (11,2 + 7,0 + 14,1 + 9,9 km) • !maraton",
-    ).set_badge(briefing.badge_text, briefing.badge_color)
-
-    if briefing.milestone_banner:
-        card.add_text(
-            briefing.milestone_banner,
-            bold=True,
-            color=briefing.accent_color,
-        )
-
-    card.add_text(briefing.headline, bold=True, color="#f4f4f5")
-    card.add_text(briefing.dispatch)
-
-    if not briefing.is_post_race:
-        days_display = "TÄNÄÄN!" if briefing.is_race_day else f"{briefing.days_remaining} pv"
-        weeks_display = "0 vko" if briefing.is_race_day else f"{briefing.weeks_remaining} vko"
-        card.add_key_values(
-            [
-                ("Lähtöön aikaa", days_display),
-                ("Viikkoja jäljellä", weeks_display),
-                ("Vaihe", briefing.phase_name),
-                ("Hälytystaso", briefing.threat_label),
-            ],
-            columns=2,
-        )
-        card.add_progress_bar(
-            label="Lähtölaukaus lähestyy (365 pv ikkuna)",
-            value=briefing.progress_percent,
-            max_value=100.0,
-            unit="%",
-            color=briefing.accent_color,
-        )
-        card.add_progress_bar(
-            label="Paine- ja intensiteettitaso",
-            value=float(briefing.dread_percent),
-            max_value=100.0,
-            unit="%",
-            color=briefing.accent_color,
-        )
-
-    card.add_divider()
-    card.add_text(briefing.workout_title.upper(), bold=True, color=briefing.accent_color)
-    card.add_text(briefing.workout_detail)
-    card.add_text(f"Valmentajan vinkki: {briefing.coach_tip}", muted=True)
-
-    if not briefing.is_post_race:
-        leg = briefing.relay_spotlight
-        card.add_divider()
-        card.add_text(
-            f"OSUUSNOSTO • {leg.number}. OSUUS ({leg.distance_km} • {leg.role.upper()})",
-            bold=True,
-            color="#e4e4e7",
-        )
-        card.add_text(f"{leg.danger_note}. {leg.tactical_tip}", muted=True)
-
-    return card

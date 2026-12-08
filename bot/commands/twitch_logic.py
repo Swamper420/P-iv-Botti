@@ -53,24 +53,30 @@ def _format_live_channel(channel: str, stream_info: dict[str, Any]) -> str:
     title = html.escape(str(stream_info.get("title", "")))
     url = f"https://twitch.tv/{html.escape(channel)}"
 
-    lines = [f"🔴 <b>{display_name}</b> (LIVE)"]
+    details: list[str] = []
     if game:
-        lines.append(f"   Peli: {game}")
+        details.append(f"<b>Peli:</b> {game}")
     if title:
-        lines.append(f"   Otsikko: {title}")
+        details.append(f"<b>Otsikko:</b> {title}")
+    meta: list[str] = []
     viewer_count = stream_info.get("viewer_count")
     if isinstance(viewer_count, int) and not isinstance(viewer_count, bool):
-        lines.append(f"   Katsojat: {viewer_count:,}")
+        meta.append(f"<b>Katsojat:</b> <code>{viewer_count:,}</code>")
     uptime = _format_uptime(str(stream_info.get("started_at", "")))
     if uptime:
-        lines.append(f"   Kesto: {uptime}")
-    lines.append(f"   Linkki: {url}")
-    return "\n".join(lines) + "\n"
+        meta.append(f"<b>Kesto:</b> <code>{uptime}</code>")
+    if meta:
+        details.append(" · ".join(meta))
+    details.append(f'<a href="{url}">twitch.tv/{html.escape(channel)}</a>')
+
+    header = f"<b>{display_name}</b> <code>[LIVE]</code>"
+    return f"{header}\n<blockquote>" + "\n".join(details) + "</blockquote>\n"
 
 
 def _format_offline_channel(channel: str) -> str:
     safe_channel = html.escape(channel)
-    return f"⚪ <b>{safe_channel}</b>: Offline (https://twitch.tv/{safe_channel})"
+    url = f"https://twitch.tv/{safe_channel}"
+    return f'• <b>{safe_channel}</b> <code>[OFFLINE]</code> — <a href="{url}">twitch.tv/{safe_channel}</a>'
 
 
 async def fetch_twitch_status_reply(
@@ -93,7 +99,7 @@ async def fetch_twitch_status_reply(
     if target_channel:
         user_id = user_map.get(target_channel)
         if not user_id:
-            return f"❓ <b>{html.escape(target_channel)}</b>: Ei löydy Twitchistä"
+            return f"<b>{html.escape(target_channel)}</b>: Ei löydy Twitchistä"
 
         stream_info = await asyncio.to_thread(client.get_stream_info, user_id)
         if stream_info:
@@ -108,7 +114,7 @@ async def fetch_twitch_status_reply(
     for channel in channels:
         user_id = user_map.get(channel.lower())
         if not user_id:
-            status_lines.append(f"❓ <b>{html.escape(channel)}</b>: Ei löydy Twitchistä")
+            status_lines.append(f"• <b>{html.escape(channel)}</b>: Ei löydy Twitchistä")
             continue
 
         stream_info = await asyncio.to_thread(client.get_stream_info, user_id)

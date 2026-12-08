@@ -285,18 +285,6 @@ class MuminaConfig:
 
 
 @dataclass(frozen=True)
-class RenderingConfig:
-    theme: str = "xp"
-    card_width: int = 960
-    font_family: str = "auto"
-    animated: bool = True
-    video_format: str = "mp4"
-    ffmpeg_path: str = "ffmpeg"
-    waifu_enabled: bool = True
-    sound_enabled: bool = True
-
-
-@dataclass(frozen=True)
 class MaratonConfig:
     enabled: bool = True
     event_date: str = "2027-09-05"
@@ -304,7 +292,6 @@ class MaratonConfig:
     timezone: str = "Europe/Helsinki"
     check_interval_seconds: int = 60
     chat_ids: tuple[int, ...] = ()
-    use_card: bool = True
 
 
 @dataclass(frozen=True)
@@ -365,7 +352,6 @@ class BotConfig:
     crafty: CraftyConfig = CraftyConfig()
     mumble: MumbleConfig = MumbleConfig()
     mumina: MuminaConfig = MuminaConfig()
-    rendering: RenderingConfig = RenderingConfig()
     maraton: MaratonConfig = MaratonConfig()
     niilo: NiiloConfig = NiiloConfig()
     puhekuva: PuhekuvaConfig = PuhekuvaConfig()
@@ -1109,32 +1095,6 @@ class BotConfig:
             cache_seconds=mumina_cache_seconds,
         )
 
-        render_width_raw = os.getenv("RENDER_CARD_WIDTH", "960").strip()
-        try:
-            render_card_width = int(render_width_raw)
-        except ValueError as exc:
-            raise ValueError("RENDER_CARD_WIDTH must be an integer") from exc
-
-        if render_card_width < 300 or render_card_width > 4000:
-            raise ValueError("RENDER_CARD_WIDTH must be between 300 and 4000")
-
-        render_video_format = (
-            os.getenv("RENDER_VIDEO_FORMAT", "mp4").strip().lower() or "mp4"
-        )
-        if render_video_format not in ("mp4", "gif", "png"):
-            raise ValueError("RENDER_VIDEO_FORMAT must be one of: mp4, gif, png")
-
-        rendering_config = RenderingConfig(
-            theme=os.getenv("RENDER_THEME", "xp").strip() or "xp",
-            card_width=render_card_width,
-            font_family=os.getenv("RENDER_FONT_FAMILY", "auto").strip() or "auto",
-            animated=(os.getenv("RENDER_ANIMATED", "true").strip().lower() != "false"),
-            video_format=render_video_format,
-            ffmpeg_path=os.getenv("RENDER_FFMPEG_PATH", "ffmpeg").strip() or "ffmpeg",
-            waifu_enabled=(os.getenv("RENDER_WAIFU", "true").strip().lower() != "false"),
-            sound_enabled=(os.getenv("RENDER_SOUND", "true").strip().lower() != "false"),
-        )
-
         maraton_enabled = (
             os.getenv("MARATON_ENABLED", "true").strip().lower() == "true"
         )
@@ -1180,10 +1140,6 @@ class BotConfig:
                         "MARATON_CHAT_IDS must be a comma-separated list of integer chat IDs"
                     ) from exc
 
-        maraton_use_card = (
-            os.getenv("MARATON_USE_CARD", "true").strip().lower() == "true"
-        )
-
         maraton_config = MaratonConfig(
             enabled=maraton_enabled,
             event_date=maraton_event_date,
@@ -1191,7 +1147,6 @@ class BotConfig:
             timezone=maraton_timezone,
             check_interval_seconds=maraton_check_interval_seconds,
             chat_ids=tuple(maraton_chat_ids_list),
-            use_card=maraton_use_card,
         )
 
         niilo_enabled = (
@@ -1345,7 +1300,6 @@ class BotConfig:
             crafty=crafty_config,
             mumble=mumble_config,
             mumina=mumina_config,
-            rendering=rendering_config,
             maraton=maraton_config,
             niilo=niilo_config,
             puhekuva=puhekuva_config,

@@ -21,7 +21,10 @@ def _build_handler(
         del context
 
         await reply_in_chunks(
-            update, build_help_reply(command_usages), config.max_reply_length
+            update,
+            build_help_reply(command_usages),
+            config.max_reply_length,
+            parse_mode="HTML",
         )
 
     return handle_help

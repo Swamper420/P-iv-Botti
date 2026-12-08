@@ -131,7 +131,7 @@ class SttLogicTests(unittest.IsolatedAsyncioTestCase):
     def test_format_stt_response(self) -> None:
         self.assertEqual(
             format_stt_response("Hei maailma"),
-            "💬 Hei maailma",
+            "Hei maailma",
         )
         self.assertEqual(format_stt_response(""), "")
         self.assertEqual(format_stt_response("   "), "")

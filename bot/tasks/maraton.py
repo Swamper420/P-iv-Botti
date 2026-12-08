@@ -2,15 +2,12 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime
-from io import BytesIO
 import logging
 from typing import TYPE_CHECKING
 
 from bot.config import BotConfig
-from bot.tasks._maraton_render import render_maraton_briefing_image
 from bot.tasks.maraton_logic import (
     build_maraton_briefing,
-    format_maraton_caption,
     format_maraton_text,
     get_local_now,
     mark_reminder_sent,
@@ -97,56 +94,20 @@ class MaratonNotifier:
         local_now = get_local_now(self._maraton_config.timezone, now=now)
         briefing = build_maraton_briefing(self._maraton_config, today=local_now.date())
         full_text = format_maraton_text(briefing)
-        caption = format_maraton_caption(briefing)
-
-        image_bytes: bytes | None = None
-        if self._maraton_config.use_card:
-            try:
-                image_bytes = await asyncio.to_thread(
-                    render_maraton_briefing_image, briefing
-                )
-            except Exception:
-                LOGGER.exception(
-                    "Failed to render maraton daily poster; falling back to text."
-                )
-                image_bytes = None
 
         delivered_count = 0
         for chat_id in chat_ids:
             try:
-                if image_bytes is not None:
-                    photo_buf = BytesIO(image_bytes)
-                    photo_buf.name = "maraton.png"
-                    await app.bot.send_photo(
-                        chat_id=chat_id,
-                        photo=photo_buf,
-                        caption=caption,
-                        parse_mode="HTML",
-                    )
-                else:
-                    await app.bot.send_message(
-                        chat_id=chat_id,
-                        text=full_text,
-                        parse_mode="HTML",
-                    )
+                await app.bot.send_message(
+                    chat_id=chat_id,
+                    text=full_text,
+                    parse_mode="HTML",
+                )
                 delivered_count += 1
             except Exception:
                 LOGGER.exception(
                     "Failed to send maraton daily reminder to chat %s", chat_id
                 )
-                if image_bytes is not None:
-                    try:
-                        await app.bot.send_message(
-                            chat_id=chat_id,
-                            text=full_text,
-                            parse_mode="HTML",
-                        )
-                        delivered_count += 1
-                    except Exception:
-                        LOGGER.exception(
-                            "Fallback text maraton reminder also failed for chat %s",
-                            chat_id,
-                        )
 
         if delivered_count > 0:
             mark_reminder_sent(self._storage_dir, local_now.date(), now=local_now)

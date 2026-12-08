@@ -7,14 +7,13 @@ from telegram.constants import ChatAction
 from telegram.ext import Application, ContextTypes, MessageHandler, filters
 
 from bot.commands.common import command_handler
-from bot.commands.message_utils import reply_in_chunks, reply_with_card
+from bot.commands.message_utils import reply_in_chunks
 from bot.commands.mumina_logic import (
     MuminaClient,
-    handle_mumina_card_command,
+    handle_mumina_command,
     parse_mumina_command,
 )
 from bot.config import BotConfig
-from bot.rendering import theme_from_config
 
 COMMAND_USAGE = "!mumina | !mumina <käyttäjä>"
 
@@ -36,24 +35,14 @@ def _build_handler(
 
         if update.effective_chat is not None:
             await context.bot.send_chat_action(
-                chat_id=update.effective_chat.id, action=ChatAction.UPLOAD_PHOTO
+                chat_id=update.effective_chat.id, action=ChatAction.TYPING
             )
 
-        reply_text, card = await handle_mumina_card_command(
+        reply_text = await handle_mumina_command(
             client, config.mumina, message.text
         )
 
-        if card is not None:
-            await reply_with_card(
-                update,
-                card=card,
-                theme=theme_from_config(config.rendering),
-                fallback_text=reply_text,
-                filename="mumina.png",
-                max_reply_length=config.max_reply_length,
-                parse_mode="HTML",
-            )
-        elif reply_text:
+        if reply_text:
             await reply_in_chunks(
                 update, reply_text, config.max_reply_length, parse_mode="HTML"
             )

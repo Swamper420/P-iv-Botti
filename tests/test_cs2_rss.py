@@ -58,11 +58,10 @@ class Cs2RssTests(unittest.TestCase):
             message,
             "\n".join(
                 [
-                    "🎮 CS2 update",
-                    "Patch Notes",
-                    "👤 Valve",
-                    "📝 A short summary",
-                    "🔗 https://example.invalid/update",
+                    "<b>CS2 update</b> — <b>Patch Notes</b>",
+                    "<i>Valve</i>",
+                    "<blockquote>A short summary</blockquote>",
+                    '<a href="https://example.invalid/update">Lue lisää</a>',
                 ]
             ),
         )

@@ -13,7 +13,6 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from bot.config import CraftyConfig
-from bot.rendering import Badge, BadgeColor, BarItem, Card, StatTile
 
 LOGGER = logging.getLogger(__name__)
 
@@ -728,428 +727,17 @@ def _resolve_servers(
     return servers, None
 
 
-def _cpu_color(cpu_pct: float) -> str:
-    if cpu_pct >= 85.0:
-        return "#ef4444"
-    if cpu_pct >= 60.0:
-        return "#eab308"
-    return "#38bdf8"
-
-
-def _ram_color(mem_pct: float) -> str:
-    if mem_pct >= 88.0:
-        return "#ef4444"
-    if mem_pct >= 70.0:
-        return "#eab308"
-    return "#a855f7"
-
-
-def build_mine_info_card(
-    title: str,
-    text: str,
-    badge_text: str = "TIETO",
-    badge_color: BadgeColor | str = BadgeColor.BLUE,
-    subtitle: str | None = None,
-) -> Card:
-    """Build a simple informational Card for errors, notices, and help."""
-    tone = "error" if str(badge_color).lower().endswith("red") else "info"
-    return (
-        Card(title=title, subtitle=subtitle, footer="Crafty Controller • P-iv-Botti")
-        .set_badge(badge_text, badge_color)
-        .add_callout(text, tone=tone)
-    )
-
-
-def build_mine_status_card(
-    servers_data: list[tuple[dict[str, Any], dict[str, Any], list[str]]],
-) -> Card:
-    """Build a rich HUD Card for Minecraft server(s) status."""
-    if not servers_data:
-        return build_mine_info_card(
-            "Minecraft Palvelimet",
-            "Ei palvelimia saatavilla.",
-            badge_text="TYHJÄ",
-            badge_color=BadgeColor.GRAY,
-        )
-
-    if len(servers_data) == 1:
-        server, stats, online_player_names = servers_data[0]
-        server_id = (
-            server.get("server_id")
-            or server.get("server_uuid")
-            or server.get("id")
-            or stats.get("server_id")
-            or "?"
-        )
-        raw_name = (
-            server.get("server_name")
-            or server.get("name")
-            or stats.get("server_name")
-            or f"Palvelin {server_id}"
-        )
-
-        running_val = stats.get("running")
-        if running_val is None:
-            running_val = server.get("running")
-        status_val = stats.get("status") or server.get("status")
-
-        is_running = False
-        if isinstance(running_val, bool):
-            is_running = running_val
-        elif isinstance(running_val, str):
-            is_running = running_val.strip().lower() in ("true", "1", "running", "started")
-        elif status_val and isinstance(status_val, str):
-            is_running = status_val.strip().lower() in ("running", "started", "online")
-
-        status_lower = str(status_val).strip().lower() if status_val else ""
-        is_starting = (not is_running) and (status_lower in ("starting", "restarting", "käynnistyy"))
-
-        if is_running:
-            badge_label, badge_color, accent = "ONLINE", BadgeColor.GREEN, "#22c55e"
-        elif is_starting:
-            badge_label, badge_color, accent = "KÄYNNISTYY", BadgeColor.YELLOW, "#eab308"
-        else:
-            badge_label, badge_color, accent = "OFFLINE", BadgeColor.RED, "#ef4444"
-
-        port = (
-            server.get("server_port")
-            or server.get("port")
-            or stats.get("server_port")
-            or stats.get("port")
-        )
-        world = (
-            stats.get("world_name")
-            or stats.get("world")
-            or server.get("world_name")
-            or server.get("world")
-        )
-        motd = (
-            stats.get("motd")
-            or stats.get("desc")
-            or stats.get("description")
-            or server.get("motd")
-            or server.get("desc")
-        )
-        version = (
-            stats.get("version")
-            or server.get("version")
-            or stats.get("server_version")
-            or server.get("server_version")
-        )
-
-        sub_parts = []
-        if port:
-            sub_parts.append(f"Portti: {port}")
-        if world and str(world).strip() != str(raw_name).strip():
-            sub_parts.append(f"Maailma: {world}")
-        sub_title = " • ".join(sub_parts) if sub_parts else None
-
-        card = (
-            Card(
-                title=str(raw_name),
-                subtitle=sub_title,
-                footer="Crafty Controller • P-iv-Botti",
-                accent_color=accent,
-            )
-            .set_badge(badge_label, badge_color)
-        )
-
-        online_players = (
-            stats.get("online")
-            if stats.get("online") is not None
-            else stats.get("players_online", stats.get("online_players"))
-        )
-        max_players = (
-            stats.get("max_players")
-            if stats.get("max_players") is not None
-            else stats.get("maxplayers", stats.get("players_max"))
-        )
-        player_list = stats.get("players") or stats.get("player_list")
-        player_names = _parse_players_field(player_list)
-        if not player_names and online_player_names:
-            player_names = list(online_player_names)
-
-        count_val = online_players or 0
-        if max_players is not None:
-            p_disp = f"{count_val} / {max_players}"
-        elif online_players is not None:
-            p_disp = str(count_val)
-        else:
-            p_disp = "0"
-
-        status_disp = "Päällä" if is_running else ("Käynnistyy" if is_starting else "Pois päältä")
-        tiles: list[StatTile] = [
-            StatTile("Tila", status_disp, accent_color=accent),
-            StatTile("Pelaajat", p_disp, accent_color="#38bdf8"),
-        ]
-        if is_running and version:
-            tiles.append(StatTile("Versio", str(version), accent_color="#a855f7"))
-        if port:
-            tiles.append(StatTile("Portti", str(port), accent_color="#64748b"))
-        card.add_stat_grid(tiles, columns=min(4, max(2, len(tiles))))
-
-        if is_running:
-            cpu = stats.get("cpu")
-            if cpu is not None:
-                try:
-                    cpu_float = round(float(cpu), 1)
-                    card.add_progress_bar(
-                        "CPU",
-                        value=cpu_float,
-                        max_value=100.0,
-                        unit="%",
-                        color=_cpu_color(cpu_float),
-                    )
-                except (ValueError, TypeError):
-                    card.add_key_value("CPU", str(cpu))
-
-            mem_percent = stats.get("mem_percent") or stats.get("memory_percent")
-            mem_usage = stats.get("mem") or stats.get("memory") or stats.get("mem_usage")
-            formatted_mem = _format_memory(mem_usage)
-            if mem_percent is not None:
-                try:
-                    mem_float = round(float(mem_percent), 1)
-                    card.add_progress_bar(
-                        "RAM",
-                        value=mem_float,
-                        max_value=100.0,
-                        unit="%",
-                        color=_ram_color(mem_float),
-                        sublabel=formatted_mem or None,
-                    )
-                except (ValueError, TypeError):
-                    if formatted_mem:
-                        card.add_key_value("RAM", formatted_mem)
-            elif formatted_mem:
-                card.add_key_value("RAM", formatted_mem)
-
-        if player_names:
-            card.add_section("PAIKALLA OLEVAT PELAAJAT", right_text=p_disp)
-            rows: list[list[str | Badge]] = [
-                [str(i + 1), name] for i, name in enumerate(player_names)
-            ]
-            card.add_table(
-                headers=["#", "Pelaaja"],
-                rows=rows,
-                col_widths=[0.6, 5.4],
-                primary_col=1,
-                bold_cols=[1],
-                mono_cols=[0],
-                max_rows=10,
-                overflow="ellipsis",
-            )
-        elif count_val == 0 and is_running:
-            card.add_callout("Ei pelaajia paikalla (aavemaisen hiljaista).", tone="info")
-
-        if motd and str(motd).strip() != str(raw_name).strip() and str(motd).strip() != str(world).strip():
-            card.add_callout(str(motd), title="Kuvaus", tone="info")
-
-        return card
-
-    # Multiple servers
-    any_running = False
-    for server, stats, _ in servers_data:
-        running_val = stats.get("running")
-        if running_val is None:
-            running_val = server.get("running")
-        status_val = stats.get("status") or server.get("status")
-        if isinstance(running_val, bool) and running_val:
-            any_running = True
-            break
-        if isinstance(running_val, str) and running_val.strip().lower() in ("true", "1", "running", "started"):
-            any_running = True
-            break
-        if status_val and isinstance(status_val, str) and status_val.strip().lower() in ("running", "started", "online"):
-            any_running = True
-            break
-
-    card = (
-        Card(
-            title="Minecraft Palvelimet",
-            subtitle=f"{len(servers_data)} palvelinta",
-            footer="Crafty Controller • P-iv-Botti",
-            accent_color="#22c55e" if any_running else "#ef4444",
-        )
-        .set_badge("ONLINE" if any_running else "OFFLINE", BadgeColor.GREEN if any_running else BadgeColor.RED)
-    )
-
-    for server, stats, online_player_names in servers_data:
-        server_id = server.get("server_id") or server.get("server_uuid") or server.get("id") or stats.get("server_id") or "?"
-        raw_name = server.get("server_name") or server.get("name") or stats.get("server_name") or f"Palvelin {server_id}"
-
-        running_val = stats.get("running")
-        if running_val is None:
-            running_val = server.get("running")
-        status_val = stats.get("status") or server.get("status")
-        is_running = False
-        if isinstance(running_val, bool):
-            is_running = running_val
-        elif isinstance(running_val, str):
-            is_running = running_val.strip().lower() in ("true", "1", "running", "started")
-        elif status_val and isinstance(status_val, str):
-            is_running = status_val.strip().lower() in ("running", "started", "online")
-
-        status_lower = str(status_val).strip().lower() if status_val else ""
-        is_starting = (not is_running) and (status_lower in ("starting", "restarting", "käynnistyy"))
-
-        if is_running:
-            s_badge = Badge("PÄÄLLÄ", BadgeColor.GREEN)
-        elif is_starting:
-            s_badge = Badge("KÄYNNISTYY", BadgeColor.YELLOW)
-        else:
-            s_badge = Badge("OFFLINE", BadgeColor.RED)
-
-        online_players = stats.get("online") if stats.get("online") is not None else stats.get("players_online", stats.get("online_players"))
-        max_players = stats.get("max_players") if stats.get("max_players") is not None else stats.get("maxplayers", stats.get("players_max"))
-        player_list = stats.get("players") or stats.get("player_list")
-        player_names = _parse_players_field(player_list)
-        if not player_names and online_player_names:
-            player_names = list(online_player_names)
-
-        count_val = online_players or 0
-        p_disp = f"{count_val} / {max_players}" if max_players is not None else str(count_val)
-        version = stats.get("version") or server.get("version") or stats.get("server_version") or server.get("server_version")
-
-        card.add_section(str(raw_name), right_text=f"v{version}" if version else None)
-        items: list[tuple[str, str | Badge]] = [
-            ("Tila", s_badge),
-            ("Pelaajat", p_disp),
-        ]
-        if player_names:
-            items.append(("Paikalla", ", ".join(player_names)))
-        card.add_key_values(items, columns=2 if not player_names else 3)
-
-    return card
-
-
-def build_mine_allowlist_card(servers_allowlist: list[tuple[str, list[str]]]) -> Card:
-    """Build a rich Card for Minecraft server allowlist."""
-    if not servers_allowlist:
-        return build_mine_info_card(
-            "Minecraft Allowlist",
-            "Ei palvelimia saatavilla.",
-            badge_text="TYHJÄ",
-            badge_color=BadgeColor.GRAY,
-        )
-
-    if len(servers_allowlist) == 1:
-        server_name, names = servers_allowlist[0]
-        card = Card(
-            title=f"Minecraft: {server_name}",
-            subtitle=f"Sallitut pelaajat ({len(names)})",
-            footer="Crafty Controller • P-iv-Botti",
-        )
-        if names:
-            card.set_badge(f"{len(names)} PELAAJAA", BadgeColor.BLUE)
-            rows = [[str(i + 1), name] for i, name in enumerate(names)]
-            card.add_table(
-                headers=["#", "Pelaaja"],
-                rows=rows,
-                col_widths=[1, 5],
-                primary_col=1,
-                bold_cols=[1],
-                max_rows=25,
-                overflow="ellipsis",
-            )
-        else:
-            card.set_badge("TYHJÄ", BadgeColor.GRAY)
-            card.add_text("Allowlist on tyhjä tai sitä ei saatu luettua.", muted=True)
-            card.add_code_block("!mine allowlist add <pelaaja>")
-        return card
-
-    total_players = sum(len(names) for _, names in servers_allowlist)
-    card = Card(
-        title="Minecraft Allowlist",
-        subtitle=f"{len(servers_allowlist)} palvelinta • {total_players} pelaajaa yhteensä",
-        footer="Crafty Controller • P-iv-Botti",
-    ).set_badge(f"{total_players} PELAAJAA", BadgeColor.BLUE)
-
-    for idx, (server_name, names) in enumerate(servers_allowlist):
-        if idx > 0:
-            card.add_divider()
-        card.add_text(f"Palvelin: {server_name} ({len(names)} pelaajaa)", bold=True)
-        if names:
-            rows = [[str(i + 1), name] for i, name in enumerate(names)]
-            card.add_table(
-                headers=["#", "Pelaaja"],
-                rows=rows,
-                col_widths=[1, 5],
-                primary_col=1,
-                bold_cols=[1],
-                max_rows=10,
-                overflow="ellipsis",
-            )
-        else:
-            card.add_text("Allowlist on tyhjä.", muted=True)
-
-    return card
-
-
-def build_mine_allowlist_add_card(results: list[tuple[str, str, bool, str]]) -> Card:
-    """Build a rich Card for allowlist add result."""
-    if not results:
-        return build_mine_info_card(
-            "Minecraft Allowlist",
-            "Ei palvelimia valittuna.",
-            badge_text="VIRHE",
-            badge_color=BadgeColor.RED,
-        )
-
-    all_ok = all(r[2] for r in results)
-    server_name = results[0][0]
-    player_name = results[0][1]
-
-    if len(results) == 1:
-        if all_ok:
-            return (
-                Card(
-                    title=player_name,
-                    subtitle=f"Minecraft Allowlist • {server_name}",
-                    footer="Crafty Controller • P-iv-Botti",
-                )
-                .set_badge("LISÄTTY", BadgeColor.GREEN)
-                .add_key_value("Palvelin", server_name)
-                .add_key_value("Toiminto", "allowlist add")
-                .add_text(f"Pelaaja {player_name} lisätty sallittujen listalle!")
-            )
-        else:
-            return (
-                Card(
-                    title=player_name,
-                    subtitle=f"Minecraft Allowlist Virhe • {server_name}",
-                    footer="Crafty Controller • P-iv-Botti",
-                )
-                .set_badge("VIRHE", BadgeColor.RED)
-                .add_text(results[0][3])
-            )
-
-    badge = Badge("LISÄTTY", BadgeColor.GREEN) if all_ok else Badge(
-        "OSITTAINEN" if any(r[2] for r in results) else "VIRHE",
-        BadgeColor.YELLOW if any(r[2] for r in results) else BadgeColor.RED,
-    )
-    card = Card(
-        title=player_name,
-        subtitle=f"Minecraft Allowlist ({len(results)} palvelinta)",
-        footer="Crafty Controller • P-iv-Botti",
-    ).set_badge(badge.text, badge.color)
-    for s_name, _, ok, msg in results:
-        status_txt = "✅ Lisätty" if ok else f"❌ {msg}"
-        card.add_text(f"{s_name}: {status_txt}")
-    return card
-
-
-def fetch_mine_status_card(
+def fetch_mine_status(
     config: CraftyConfig,
     server_query: str = "",
     client: CraftyClient | None = None,
-) -> tuple[str, Card | None]:
-    """Fetch status of Crafty Controller Minecraft servers and return (formatted_text, card)."""
+) -> str:
+    """Fetch status of Crafty Controller Minecraft servers and return Telegram HTML."""
     if not config.is_configured:
-        text = (
+        return (
             "Crafty Controller -integraatiota ei ole määritetty "
             "(.env puuttuu CRAFTY_API_TOKEN)."
         )
-        return text, build_mine_info_card("Minecraft Palvelin", text, badge_text="EI KÄYTÖSSÄ", badge_color=BadgeColor.GRAY)
 
     client = client or CraftyClient(config)
 
@@ -1158,34 +746,28 @@ def fetch_mine_status_card(
     except HTTPError as exc:
         LOGGER.warning("Crafty API HTTP error: %s", exc)
         if exc.code in (401, 403):
-            text = (
+            return (
                 f"Crafty Controller API -autentikointivirhe (HTTP {exc.code}): "
                 "Tarkista CRAFTY_API_TOKEN."
             )
-            return text, build_mine_info_card("Minecraft Palvelin", text, badge_text="AUTH VIRHE", badge_color=BadgeColor.RED)
-        text = f"Crafty Controller API -virhe (HTTP {exc.code}): {exc.reason}"
-        return text, build_mine_info_card("Minecraft Palvelin", text, badge_text="API VIRHE", badge_color=BadgeColor.RED)
+        return f"Crafty Controller API -virhe (HTTP {exc.code}): {exc.reason}"
     except URLError as exc:
         LOGGER.warning("Crafty API connection error: %s", exc)
-        text = f"Yhteysvirhe Crafty Controlleriin: {exc.reason}"
-        return text, build_mine_info_card("Minecraft Palvelin", text, badge_text="YHTEYSVIRHE", badge_color=BadgeColor.RED)
+        return f"Yhteysvirhe Crafty Controlleriin: {exc.reason}"
     except Exception as exc:
         LOGGER.exception("Unexpected error querying Crafty API: %s", exc)
-        text = f"Virhe haettaessa tietoja Crafty Controllerista: {exc}"
-        return text, build_mine_info_card("Minecraft Palvelin", text, badge_text="VIRHE", badge_color=BadgeColor.RED)
+        return f"Virhe haettaessa tietoja Crafty Controllerista: {exc}"
 
     if not servers:
-        text = "Crafty Controllerista ei löytynyt yhtään palvelinta."
-        return text, build_mine_info_card("Minecraft Palvelin", text, badge_text="TYHJÄ", badge_color=BadgeColor.YELLOW)
+        return "Crafty Controllerista ei löytynyt yhtään palvelinta."
 
     selected_servers, err_msg = _resolve_servers(
         servers, server_query, config.default_server_id
     )
     if err_msg:
-        return err_msg, build_mine_info_card("Minecraft Palvelin", err_msg, badge_text="EI LÖYTYNYT", badge_color=BadgeColor.YELLOW)
+        return err_msg
 
     server_blocks: list[str] = []
-    servers_data: list[tuple[dict[str, Any], dict[str, Any], list[str]]] = []
     for server in selected_servers:
         s_id = (
             server.get("server_id")
@@ -1209,40 +791,28 @@ def fetch_mine_status_card(
                 try:
                     online_player_names = client.get_online_players(s_id)
                 except Exception as exc:
-                    LOGGER.debug("Failed to fetch online players for server %s: %s", s_id, exc)
+                    LOGGER.debug(
+                        "Failed to fetch online players for server %s: %s", s_id, exc
+                    )
 
         server_blocks.append(
             _format_server_block(server, stats, online_player_names)
         )
-        servers_data.append((server, stats, online_player_names))
 
-    reply_text = "\n\n".join(server_blocks)
-    card = build_mine_status_card(servers_data)
-    return reply_text, card
+    return "\n\n".join(server_blocks)
 
 
-def fetch_mine_status(
+def fetch_mine_allowlist(
     config: CraftyConfig,
     server_query: str = "",
     client: CraftyClient | None = None,
 ) -> str:
-    """Fetch status of Crafty Controller Minecraft servers and return formatted reply."""
-    reply_text, _ = fetch_mine_status_card(config, server_query=server_query, client=client)
-    return reply_text
-
-
-def fetch_mine_allowlist_card(
-    config: CraftyConfig,
-    server_query: str = "",
-    client: CraftyClient | None = None,
-) -> tuple[str, Card | None]:
-    """Fetch allowlist (whitelist) of Minecraft players for server(s) and return (text, card)."""
+    """Fetch allowlist (whitelist) of Minecraft players for server(s) in Telegram HTML."""
     if not config.is_configured:
-        text = (
+        return (
             "Crafty Controller -integraatiota ei ole määritetty "
             "(.env puuttuu CRAFTY_API_TOKEN)."
         )
-        return text, build_mine_info_card("Minecraft Allowlist", text, badge_text="EI KÄYTÖSSÄ", badge_color=BadgeColor.GRAY)
 
     client = client or CraftyClient(config)
 
@@ -1251,34 +821,28 @@ def fetch_mine_allowlist_card(
     except HTTPError as exc:
         LOGGER.warning("Crafty API HTTP error: %s", exc)
         if exc.code in (401, 403):
-            text = (
+            return (
                 f"Crafty Controller API -autentikointivirhe (HTTP {exc.code}): "
                 "Tarkista CRAFTY_API_TOKEN."
             )
-            return text, build_mine_info_card("Minecraft Allowlist", text, badge_text="AUTH VIRHE", badge_color=BadgeColor.RED)
-        text = f"Crafty Controller API -virhe (HTTP {exc.code}): {exc.reason}"
-        return text, build_mine_info_card("Minecraft Allowlist", text, badge_text="API VIRHE", badge_color=BadgeColor.RED)
+        return f"Crafty Controller API -virhe (HTTP {exc.code}): {exc.reason}"
     except URLError as exc:
         LOGGER.warning("Crafty API connection error: %s", exc)
-        text = f"Yhteysvirhe Crafty Controlleriin: {exc.reason}"
-        return text, build_mine_info_card("Minecraft Allowlist", text, badge_text="YHTEYSVIRHE", badge_color=BadgeColor.RED)
+        return f"Yhteysvirhe Crafty Controlleriin: {exc.reason}"
     except Exception as exc:
         LOGGER.exception("Unexpected error querying Crafty API: %s", exc)
-        text = f"Virhe haettaessa tietoja Crafty Controllerista: {exc}"
-        return text, build_mine_info_card("Minecraft Allowlist", text, badge_text="VIRHE", badge_color=BadgeColor.RED)
+        return f"Virhe haettaessa tietoja Crafty Controllerista: {exc}"
 
     if not servers:
-        text = "Crafty Controllerista ei löytynyt yhtään palvelinta."
-        return text, build_mine_info_card("Minecraft Allowlist", text, badge_text="TYHJÄ", badge_color=BadgeColor.YELLOW)
+        return "Crafty Controllerista ei löytynyt yhtään palvelinta."
 
     selected_servers, err_msg = _resolve_servers(
         servers, server_query, config.default_server_id
     )
     if err_msg:
-        return err_msg, build_mine_info_card("Minecraft Allowlist", err_msg, badge_text="EI LÖYTYNYT", badge_color=BadgeColor.YELLOW)
+        return err_msg
 
     blocks: list[str] = []
-    servers_allowlist: list[tuple[str, list[str]]] = []
     for server in selected_servers:
         s_id = (
             server.get("server_id")
@@ -1296,59 +860,45 @@ def fetch_mine_allowlist_card(
             continue
 
         names = client.get_server_allowlist(s_id)
-        servers_allowlist.append((str(raw_name), names))
         if names:
             escaped_names = [f"• <b>{html.escape(n)}</b>" for n in names]
             names_str = "\n".join(escaped_names)
+            tag = "blockquote expandable" if len(names) > 12 else "blockquote"
             blocks.append(
-                f"📋 <b>{server_name}</b> — <i>Sallitut pelaajat ({len(names)}):</i>\n{names_str}"
+                f"<b>{server_name}</b> — <i>Sallitut pelaajat ({len(names)}):</i>\n"
+                f"<{tag}>{names_str}</blockquote>"
             )
         else:
             blocks.append(
-                f"📋 <b>{server_name}</b> — <i>Allowlist on tyhjä tai sitä ei saatu luettua.</i>\n"
-                f"Lisää pelaaja komennolla: <code>!mine allowlist add &lt;pelaaja&gt;</code>"
+                f"<b>{server_name}</b> — <i>Allowlist on tyhjä tai sitä ei saatu luettua.</i>\n"
+                "Lisää pelaaja komennolla: <code>!mine allowlist add &lt;pelaaja&gt;</code>"
             )
 
-    reply_text = "\n\n".join(blocks)
-    card = build_mine_allowlist_card(servers_allowlist)
-    return reply_text, card
+    return "\n\n".join(blocks)
 
 
-def fetch_mine_allowlist(
-    config: CraftyConfig,
-    server_query: str = "",
-    client: CraftyClient | None = None,
-) -> str:
-    """Fetch allowlist (whitelist) of Minecraft players for server(s)."""
-    reply_text, _ = fetch_mine_allowlist_card(config, server_query=server_query, client=client)
-    return reply_text
-
-
-def add_mine_allowlist_card(
+def add_mine_allowlist(
     config: CraftyConfig,
     player_name: str,
     server_query: str = "",
     client: CraftyClient | None = None,
-) -> tuple[str, Card | None]:
-    """Add a player to the allowlist on the selected Minecraft server and return (text, card)."""
+) -> str:
+    """Add a player to the allowlist on the selected Minecraft server."""
     if not config.is_configured:
-        text = (
+        return (
             "Crafty Controller -integraatiota ei ole määritetty "
             "(.env puuttuu CRAFTY_API_TOKEN)."
         )
-        return text, build_mine_info_card("Minecraft Allowlist", text, badge_text="EI KÄYTÖSSÄ", badge_color=BadgeColor.GRAY)
 
     clean_name = player_name.strip()
     if not clean_name:
-        text = "Määritä pelaajanimi: <code>!mine allowlist add &lt;pelaajanimi&gt;</code>"
-        return text, build_mine_info_card("Minecraft Allowlist", "Määritä pelaajanimi: !mine allowlist add <pelaaja>", badge_text="OHJE", badge_color=BadgeColor.BLUE)
+        return "Määritä pelaajanimi: <code>!mine allowlist add &lt;pelaajanimi&gt;</code>"
 
     if not _PLAYER_NAME_RE.fullmatch(clean_name):
-        text = (
+        return (
             f"Virheellinen pelaajanimi '<b>{html.escape(clean_name)}</b>'. "
             "Bedrock-gamertag voi sisältää kirjaimia, numeroita, välilyöntejä ja alaviivoja (1-32 merkkiä)."
         )
-        return text, build_mine_info_card("Minecraft Allowlist", f"Virheellinen pelaajanimi '{clean_name}'.", badge_text="VIRHE", badge_color=BadgeColor.RED)
 
     client = client or CraftyClient(config)
 
@@ -1357,25 +907,20 @@ def add_mine_allowlist_card(
     except HTTPError as exc:
         LOGGER.warning("Crafty API HTTP error: %s", exc)
         if exc.code in (401, 403):
-            text = (
+            return (
                 f"Crafty Controller API -autentikointivirhe (HTTP {exc.code}): "
                 "Tarkista CRAFTY_API_TOKEN."
             )
-            return text, build_mine_info_card("Minecraft Allowlist", text, badge_text="AUTH VIRHE", badge_color=BadgeColor.RED)
-        text = f"Crafty Controller API -virhe (HTTP {exc.code}): {exc.reason}"
-        return text, build_mine_info_card("Minecraft Allowlist", text, badge_text="API VIRHE", badge_color=BadgeColor.RED)
+        return f"Crafty Controller API -virhe (HTTP {exc.code}): {exc.reason}"
     except URLError as exc:
         LOGGER.warning("Crafty API connection error: %s", exc)
-        text = f"Yhteysvirhe Crafty Controlleriin: {exc.reason}"
-        return text, build_mine_info_card("Minecraft Allowlist", text, badge_text="YHTEYSVIRHE", badge_color=BadgeColor.RED)
+        return f"Yhteysvirhe Crafty Controlleriin: {exc.reason}"
     except Exception as exc:
         LOGGER.exception("Unexpected error querying Crafty API: %s", exc)
-        text = f"Virhe haettaessa tietoja Crafty Controllerista: {exc}"
-        return text, build_mine_info_card("Minecraft Allowlist", text, badge_text="VIRHE", badge_color=BadgeColor.RED)
+        return f"Virhe haettaessa tietoja Crafty Controllerista: {exc}"
 
     if not servers:
-        text = "Crafty Controllerista ei löytynyt yhtään palvelinta."
-        return text, build_mine_info_card("Minecraft Allowlist", text, badge_text="TYHJÄ", badge_color=BadgeColor.YELLOW)
+        return "Crafty Controllerista ei löytynyt yhtään palvelinta."
 
     selected_servers, err_msg = _resolve_servers(
         servers, server_query, config.default_server_id
@@ -1387,10 +932,9 @@ def add_mine_allowlist_card(
         err_msg = None
 
     if err_msg:
-        return err_msg, build_mine_info_card("Minecraft Allowlist", err_msg, badge_text="EI LÖYTYNYT", badge_color=BadgeColor.YELLOW)
+        return err_msg
 
     results_text: list[str] = []
-    card_results: list[tuple[str, str, bool, str]] = []
     for server in selected_servers:
         s_id = (
             server.get("server_id")
@@ -1410,38 +954,22 @@ def add_mine_allowlist_card(
         try:
             client.add_to_allowlist(s_id, clean_name)
             results_text.append(
-                f"✅ Pelaaja <b>{html.escape(clean_name)}</b> lisätty palvelimen <b>{server_name}</b> sallittujen listalle (<code>allowlist add</code>)!"
+                f"<b>Lisätty:</b> pelaaja <b>{html.escape(clean_name)}</b> lisättiin palvelimen "
+                f"<b>{server_name}</b> sallittujen listalle (<code>allowlist add</code>)."
             )
-            card_results.append((str(raw_name), clean_name, True, "Lisätty sallittujen listalle"))
         except HTTPError as exc:
             LOGGER.warning("Failed to execute allowlist command on server %s: %s", s_id, exc)
             results_text.append(
-                f"❌ Komennon suoritus epäonnistui palvelimella <b>{server_name}</b> (HTTP {exc.code}): {exc.reason}"
+                f"<b>Virhe:</b> komennon suoritus epäonnistui palvelimella <b>{server_name}</b> "
+                f"(HTTP {exc.code}): {html.escape(str(exc.reason))}"
             )
-            card_results.append((str(raw_name), clean_name, False, f"HTTP {exc.code}: {exc.reason}"))
         except Exception as exc:
             LOGGER.warning("Failed to execute allowlist command on server %s: %s", s_id, exc)
             results_text.append(
-                f"❌ Virhe lisättäessä pelaajaa palvelimelle <b>{server_name}</b>: {exc}"
+                f"<b>Virhe</b> lisättäessä pelaajaa palvelimelle <b>{server_name}</b>: {html.escape(str(exc))}"
             )
-            card_results.append((str(raw_name), clean_name, False, str(exc)))
 
-    reply_text = "\n\n".join(results_text)
-    card = build_mine_allowlist_add_card(card_results)
-    return reply_text, card
-
-
-def add_mine_allowlist(
-    config: CraftyConfig,
-    player_name: str,
-    server_query: str = "",
-    client: CraftyClient | None = None,
-) -> str:
-    """Add a player to the allowlist on the selected Minecraft server."""
-    reply_text, _ = add_mine_allowlist_card(
-        config, player_name=player_name, server_query=server_query, client=client
-    )
-    return reply_text
+    return "\n\n".join(results_text)
 
 
 def _format_duration(seconds: float | int) -> str:
@@ -1699,20 +1227,18 @@ def parse_bds_player_stats(
 
 
 def _format_single_player_stat(stat: PlayerStatInfo, server_name: str) -> str:
-    """Format detailed single player statistics profile."""
+    """Format detailed single player statistics profile in Telegram HTML."""
     name_esc = html.escape(stat.name)
     server_esc = html.escape(server_name)
 
     if stat.is_online:
         session_str = _format_duration(stat.current_session_seconds)
-        status_line = f"🟢 <b>Paikalla</b> (istunto {session_str})"
+        status_line = f"<b>Paikalla</b> (istunto {session_str})"
     else:
-        status_line = "⚪ <b>Poissa linjoilta</b>"
+        status_line = "<b>Poissa linjoilta</b>"
 
     playtime_str = _format_duration(stat.total_playtime_seconds)
-    lines = [
-        f"📊 <b>{name_esc}</b> — <i>Pelaajatilastot ({server_esc})</i>",
-        "",
+    rows = [
         f"<code>» TILA:       </code> {status_line}",
         f"<code>» ROOLI:      </code> <b>{html.escape(stat.role or 'Pelaaja')}</b>",
         f"<code>» PELIAIKA:   </code> <b>{playtime_str}</b>",
@@ -1722,38 +1248,41 @@ def _format_single_player_stat(stat: PlayerStatInfo, server_name: str) -> str:
 
     if stat.death_causes:
         causes_summary = _format_death_causes(stat.death_causes)
-        lines.append(f"<code>» KUOLINSYYT: </code> <i>{html.escape(causes_summary)}</i>")
+        rows.append(f"<code>» KUOLINSYYT: </code> <i>{html.escape(causes_summary)}</i>")
 
     if stat.chat_count > 0:
-        lines.append(f"<code>» CHAT:       </code> <b>{stat.chat_count} viestiä</b>")
+        rows.append(f"<code>» CHAT:       </code> <b>{stat.chat_count} viestiä</b>")
 
     if stat.first_seen:
-        lines.append(f"<code>» ENSIKÄYNTI: </code> <b>{html.escape(stat.first_seen)}</b>")
+        rows.append(f"<code>» ENSIKÄYNTI: </code> <b>{html.escape(stat.first_seen)}</b>")
 
     if stat.last_seen:
-        lines.append(f"<code>» VIIMEKSI:   </code> <b>{html.escape(stat.last_seen)}</b>")
+        rows.append(f"<code>» VIIMEKSI:   </code> <b>{html.escape(stat.last_seen)}</b>")
 
     if stat.xuid:
-        lines.append(f"<code>» XUID:       </code> <code>{html.escape(str(stat.xuid))}</code>")
+        rows.append(f"<code>» XUID:       </code> <code>{html.escape(str(stat.xuid))}</code>")
 
-    return "\n".join(lines)
+    return (
+        f"<b>{name_esc}</b> — <i>Pelaajatilastot ({server_esc})</i>\n"
+        "<blockquote>" + "\n".join(rows) + "</blockquote>"
+    )
 
 
 def _format_server_player_stats(server_name: str, stats: list[PlayerStatInfo]) -> str:
-    """Format overview of all players for a server."""
+    """Format overview of all players for a server in Telegram HTML."""
     server_esc = html.escape(server_name)
     if not stats:
         return (
-            f"📊 <b>{server_esc}</b> — <i>Pelaajatilastot</i>\n\n"
+            f"<b>{server_esc}</b> — <i>Pelaajatilastot</i>\n\n"
             "<i>Ei vielä tallennettuja pelaajatilastoja tai lokitapahtumia.</i>"
         )
 
-    sections = [f"📊 <b>{server_esc}</b> — <i>Pelaajatilastot ({len(stats)} pelaajaa):</i>"]
+    sections = [f"<b>{server_esc}</b> — <i>Pelaajatilastot ({len(stats)} pelaajaa):</i>"]
 
     for stat in stats:
         name_esc = html.escape(stat.name)
         role_tag = f" <i>({html.escape(stat.role)})</i>" if stat.role and stat.role != "Pelaaja" else ""
-        icon = "🟢" if stat.is_online else "⚪"
+        status_tag = "<code>[PAIKALLA]</code>" if stat.is_online else "<code>[OFFLINE]</code>"
 
         if stat.is_online:
             session_str = _format_duration(stat.current_session_seconds)
@@ -1765,7 +1294,7 @@ def _format_server_player_stats(server_name: str, stats: list[PlayerStatInfo]) -
         last_seen_str = stat.last_seen or "Tuntematon"
 
         player_lines = [
-            f"{icon} <b>{name_esc}</b>{role_tag}",
+            f"<b>{name_esc}</b>{role_tag} {status_tag}",
             f"<code>» TILA:     </code> {state_text}",
             f"<code>» PELIAIKA: </code> <b>{playtime_str}</b> ({stat.session_count} istuntoa)",
         ]
@@ -1776,141 +1305,23 @@ def _format_server_player_stats(server_name: str, stats: list[PlayerStatInfo]) -
             player_lines.append(f"<code>» KUOLEMAT: </code> <b>{stat.deaths} kpl</b>{death_tail}")
 
         player_lines.append(f"<code>» VIIMEKSI: </code> {html.escape(last_seen_str)}")
-        sections.append("\n".join(player_lines))
+        sections.append("<blockquote>" + "\n".join(player_lines) + "</blockquote>")
 
     return "\n\n".join(sections)
 
 
-def build_mine_single_player_stat_card(stat: PlayerStatInfo, server_name: str) -> Card:
-    """Build a high-signal HUD Card for a single player profile."""
-    if stat.is_online:
-        badge_text, badge_color, accent = "PAIKALLA", BadgeColor.GREEN, "#22c55e"
-        session_str = _format_duration(stat.current_session_seconds)
-        session_sub = f"istunto {session_str}"
-    else:
-        badge_text, badge_color, accent = "OFFLINE", BadgeColor.GRAY, "#64748b"
-        session_sub = "poissa linjoilta"
-
-    card = Card(
-        title=stat.name,
-        subtitle=f"Minecraft • {server_name}",
-        footer=f"{server_name} • P-iv-Botti Minecraft",
-        accent_color=accent,
-    ).set_badge(badge_text, badge_color)
-
-    card.add_stat_grid(
-        [
-            StatTile("Peliaika", _format_duration(stat.total_playtime_seconds), subtext=session_sub, accent_color=accent),
-            StatTile("Istunnot", f"{stat.session_count} kpl", accent_color="#38bdf8"),
-            StatTile("Kuolemat", f"{stat.deaths} kpl", accent_color="#ef4444" if stat.deaths > 0 else "#64748b"),
-            StatTile("Chat", f"{stat.chat_count}" if stat.chat_count > 0 else "0", subtext="viestiä", accent_color="#a855f7"),
-        ],
-        columns=4,
-    )
-
-    kv_items: list[tuple[str, str | Badge]] = [
-        ("Rooli", stat.role or "Pelaaja"),
-    ]
-    if stat.first_seen:
-        kv_items.append(("Ensikäynti", stat.first_seen))
-    if stat.last_seen:
-        kv_items.append(("Viimeksi", stat.last_seen))
-    if stat.xuid:
-        kv_items.append(("XUID", str(stat.xuid)))
-    card.add_key_values(kv_items, columns=2)
-
-    if stat.death_causes:
-        counts: dict[str, int] = {}
-        for c in stat.death_causes:
-            cleaned = c.strip()
-            if cleaned:
-                counts[cleaned] = counts.get(cleaned, 0) + 1
-        if counts:
-            sorted_causes = sorted(counts.items(), key=lambda it: it[1], reverse=True)[:6]
-            bar_items = [
-                BarItem(label=cause, value=float(cnt), value_text=f"{cnt}x", color="#ef4444")
-                for cause, cnt in sorted_causes
-            ]
-            card.add_section("KUOLINSYYT", right_text=f"{stat.deaths} kpl", accent_color="#ef4444")
-            card.add_bar_list(bar_items)
-
-    return card
-
-
-def build_mine_server_player_stats_card(server_name: str, stats: list[PlayerStatInfo]) -> Card:
-    """Build a high-signal HUD overview of all player stats on a server."""
-    online_count = sum(1 for s in stats if s.is_online)
-    card = Card(
-        title="Minecraft Pelaajatilastot",
-        subtitle=f"Palvelin: {server_name} • {len(stats)} pelaajaa",
-        footer=f"{server_name} • P-iv-Botti Minecraft",
-        accent_color="#22c55e" if online_count > 0 else "#38bdf8",
-    )
-    if not stats:
-        card.set_badge("TYHJÄ", BadgeColor.GRAY)
-        card.add_callout("Ei vielä tallennettuja pelaajatilastoja tai lokitapahtumia.", tone="info")
-        return card
-
-    card.set_badge(f"{len(stats)} PELAAJAA", BadgeColor.BLUE)
-
-    total_playtime_sec = sum(max(0, s.total_playtime_seconds) for s in stats)
-    total_deaths = sum(max(0, s.deaths) for s in stats)
-    card.add_stat_grid(
-        [
-            StatTile("Pelaajia", str(len(stats)), accent_color="#38bdf8"),
-            StatTile("Paikalla nyt", str(online_count), accent_color="#22c55e" if online_count > 0 else "#64748b"),
-            StatTile("Yht. peliaika", _format_duration(total_playtime_sec), accent_color="#a855f7"),
-            StatTile("Kuolemat yht.", str(total_deaths), accent_color="#ef4444"),
-        ],
-        columns=4,
-    )
-
-    ranked = sorted(
-        stats,
-        key=lambda s: (-s.total_playtime_seconds, not s.is_online, s.name.casefold()),
-    )
-    shown = ranked[:15]
-    bar_items: list[BarItem] = []
-    for s in shown:
-        role_tag = f" ({s.role})" if s.role and s.role != "Pelaaja" else ""
-        badge = Badge("PAIKALLA", BadgeColor.GREEN) if s.is_online else Badge("POISSA", BadgeColor.GRAY)
-        sub_parts: list[str] = []
-        if s.deaths > 0:
-            sub_parts.append(f"{s.deaths} kuolemaa")
-        if s.last_seen:
-            sub_parts.append(f"viimeksi {s.last_seen}")
-        bar_items.append(
-            BarItem(
-                label=f"{s.name}{role_tag}",
-                value=float(max(1, s.total_playtime_seconds)),
-                value_text=_format_duration(s.total_playtime_seconds),
-                subtext=" • ".join(sub_parts) if sub_parts else None,
-                color="#22c55e" if s.is_online else "#38bdf8",
-                badge=badge,
-            )
-        )
-
-    card.add_section("PELIAIKA-VERTAILU", right_text=f"Top {len(shown)}")
-    card.add_bar_list(bar_items, show_rank=True)
-    if len(ranked) > len(shown):
-        card.add_text(f"… (+{len(ranked) - len(shown)} muuta pelaajaa)", muted=True)
-
-    return card
-
-
-def fetch_mine_stats_card(
+def fetch_mine_stats(
     config: CraftyConfig,
     server_query: str = "",
     player_query: str = "",
     client: CraftyClient | None = None,
-) -> tuple[str, Card | None]:
-    """Fetch player statistics for Minecraft Bedrock server(s) and return (text, card)."""
+) -> str:
+    """Fetch player statistics for Minecraft Bedrock server(s) in Telegram HTML."""
     if not config.is_configured:
-        text = (
+        return (
             "Crafty Controller -integraatiota ei ole määritetty "
             "(.env puuttuu CRAFTY_API_TOKEN)."
         )
-        return text, build_mine_info_card("Minecraft Tilastot", text, badge_text="EI KÄYTÖSSÄ", badge_color=BadgeColor.GRAY)
 
     client = client or CraftyClient(config)
 
@@ -1919,33 +1330,26 @@ def fetch_mine_stats_card(
     except HTTPError as exc:
         LOGGER.warning("Crafty API HTTP error: %s", exc)
         if exc.code in (401, 403):
-            text = (
+            return (
                 f"Crafty Controller API -autentikointivirhe (HTTP {exc.code}): "
                 "Tarkista CRAFTY_API_TOKEN."
             )
-            return text, build_mine_info_card("Minecraft Tilastot", text, badge_text="AUTH VIRHE", badge_color=BadgeColor.RED)
-        text = f"Crafty Controller API -virhe (HTTP {exc.code}): {exc.reason}"
-        return text, build_mine_info_card("Minecraft Tilastot", text, badge_text="API VIRHE", badge_color=BadgeColor.RED)
+        return f"Crafty Controller API -virhe (HTTP {exc.code}): {exc.reason}"
     except URLError as exc:
         LOGGER.warning("Crafty API connection error: %s", exc)
-        text = f"Yhteysvirhe Crafty Controlleriin: {exc.reason}"
-        return text, build_mine_info_card("Minecraft Tilastot", text, badge_text="YHTEYSVIRHE", badge_color=BadgeColor.RED)
+        return f"Yhteysvirhe Crafty Controlleriin: {exc.reason}"
     except Exception as exc:
         LOGGER.exception("Unexpected error querying Crafty API: %s", exc)
-        text = f"Virhe haettaessa tietoja Crafty Controllerista: {exc}"
-        return text, build_mine_info_card("Minecraft Tilastot", text, badge_text="VIRHE", badge_color=BadgeColor.RED)
+        return f"Virhe haettaessa tietoja Crafty Controllerista: {exc}"
 
     if not servers:
-        text = "Crafty Controllerista ei löytynyt yhtään palvelinta."
-        return text, build_mine_info_card("Minecraft Tilastot", text, badge_text="TYHJÄ", badge_color=BadgeColor.YELLOW)
+        return "Crafty Controllerista ei löytynyt yhtään palvelinta."
 
-    # Smart server & player resolution
     target_player = player_query.strip()
     selected_servers, err_msg = _resolve_servers(
         servers, server_query, config.default_server_id
     )
 
-    # If server_query did not match a server, check if server_query was actually the player name (or part of it)
     if err_msg:
         if len(servers) == 1 or config.default_server_id:
             fallback_servers, _ = _resolve_servers(servers, "", config.default_server_id)
@@ -1958,10 +1362,9 @@ def fetch_mine_stats_card(
                 err_msg = None
 
     if err_msg:
-        return err_msg, build_mine_info_card("Minecraft Tilastot", err_msg, badge_text="EI LÖYTYNYT", badge_color=BadgeColor.YELLOW)
+        return err_msg
 
     results: list[str] = []
-    card: Card | None = None
 
     for server in selected_servers:
         s_id = (
@@ -1995,77 +1398,31 @@ def fetch_mine_stats_card(
             if target_player:
                 target_norm = target_player.casefold()
                 matched_stat = next(
-                    (s for s in player_stats if s.name.casefold() == target_norm or target_norm in s.name.casefold()),
+                    (
+                        s
+                        for s in player_stats
+                        if s.name.casefold() == target_norm
+                        or target_norm in s.name.casefold()
+                    ),
                     None,
                 )
                 if matched_stat:
                     results.append(_format_single_player_stat(matched_stat, server_name))
-                    card = build_mine_single_player_stat_card(matched_stat, server_name)
                 else:
                     results.append(
                         f"Pelaajaa '<b>{html.escape(target_player)}</b>' ei löytynyt "
                         f"palvelimen <b>{html.escape(server_name)}</b> tilastoista tai sallittujen listalta."
                     )
-                    card = build_mine_info_card(
-                        "Minecraft Haku",
-                        f"Pelaajaa '{target_player}' ei löytynyt palvelimen {server_name} tilastoista.",
-                        badge_text="EI LÖYTYNYT",
-                        badge_color=BadgeColor.RED,
-                        subtitle=f"Hakusana: {target_player}",
-                    )
             else:
                 results.append(_format_server_player_stats(server_name, player_stats))
-                card = build_mine_server_player_stats_card(server_name, player_stats)
 
         except Exception as exc:
             LOGGER.exception("Failed to fetch player stats for server %s: %s", s_id, exc)
             results.append(
-                f"❌ Virhe haettaessa pelaajatilastoja palvelimelta <b>{html.escape(server_name)}</b>: {exc}"
-            )
-            card = build_mine_info_card(
-                "Minecraft Tilastot",
-                f"Virhe haettaessa pelaajatilastoja: {exc}",
-                badge_text="VIRHE",
-                badge_color=BadgeColor.RED,
+                f"<b>Virhe</b> haettaessa pelaajatilastoja palvelimelta <b>{html.escape(server_name)}</b>: {html.escape(str(exc))}"
             )
 
-    return "\n\n".join(results), card
-
-
-def fetch_mine_stats(
-    config: CraftyConfig,
-    server_query: str = "",
-    player_query: str = "",
-    client: CraftyClient | None = None,
-) -> str:
-    """Fetch player statistics for Minecraft Bedrock server(s)."""
-    reply_text, _ = fetch_mine_stats_card(
-        config, server_query=server_query, player_query=player_query, client=client
-    )
-    return reply_text
-
-
-def handle_mine_card_command(
-    config: CraftyConfig,
-    text: str | None,
-    client: CraftyClient | None = None,
-) -> tuple[str, Card | None]:
-    """Entrypoint for processing !mine command strings and routing appropriately."""
-    is_match, subcommand, server_query, player_name = parse_mine_command(text)
-    if not is_match:
-        return "", None
-
-    if subcommand == "allowlist_list":
-        return fetch_mine_allowlist_card(config, server_query=server_query, client=client)
-    if subcommand == "allowlist_add":
-        return add_mine_allowlist_card(
-            config, player_name=player_name, server_query=server_query, client=client
-        )
-    if subcommand == "stats":
-        return fetch_mine_stats_card(
-            config, server_query=server_query, player_query=player_name, client=client
-        )
-    return fetch_mine_status_card(config, server_query=server_query, client=client)
+    return "\n\n".join(results)
 
 
 def handle_mine_command(
@@ -2074,6 +1431,19 @@ def handle_mine_command(
     client: CraftyClient | None = None,
 ) -> str:
     """Entrypoint for processing !mine command strings and routing appropriately."""
-    reply_text, _ = handle_mine_card_command(config, text, client=client)
-    return reply_text
+    is_match, subcommand, server_query, player_name = parse_mine_command(text)
+    if not is_match:
+        return ""
+
+    if subcommand == "allowlist_list":
+        return fetch_mine_allowlist(config, server_query=server_query, client=client)
+    if subcommand == "allowlist_add":
+        return add_mine_allowlist(
+            config, player_name=player_name, server_query=server_query, client=client
+        )
+    if subcommand == "stats":
+        return fetch_mine_stats(
+            config, server_query=server_query, player_query=player_name, client=client
+        )
+    return fetch_mine_status(config, server_query=server_query, client=client)
 
